@@ -17,6 +17,10 @@ JSON: TypeAlias = "str | int | float | bool | None | list[JSON] | dict[str, JSON
 JSONObject: TypeAlias = "dict[str, JSON]"
 
 
+class Refused(Exception):
+    """Raised by a handler to answer ``ok: false`` with this message (bad args, nothing playing)."""
+
+
 @dataclass(frozen=True)
 class Response:
     ok: bool

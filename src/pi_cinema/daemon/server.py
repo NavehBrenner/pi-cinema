@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
 
-from pi_cinema.protocol import Response
+from pi_cinema.protocol import Refused, Response
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,8 @@ async def dispatch(handlers: Mapping[str, Handler], line: bytes) -> Response:
         return Response(False, f"unknown op '{op[:40]}'")
     try:
         return await handler(args)
+    except Refused as e:
+        return Response(False, str(e))
     except Exception:
         log.exception("handler for %s failed", op)
         return Response(False, f"internal error in '{op}'")
