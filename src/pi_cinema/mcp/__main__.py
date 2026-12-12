@@ -106,6 +106,13 @@ async def seek(
     return await call(SOCKET, "seek", {"seconds": seconds, "mode": mode}, CALL_TIMEOUT_S)
 
 
+async def stop() -> dict[str, object]:
+    """Stop the film that's playing and clear the screen. Use it when the user says stop,
+    turn it off, or we're done. To pick up later they'll need to ask for the film again.
+    """
+    return await call(SOCKET, "stop", {}, CALL_TIMEOUT_S)
+
+
 # ⚠️ Sign of mpv's `sub-delay` (positive = later) is assumed, not yet checked on the Pi.
 async def subtitles(
     action: Literal["list", "set", "off", "delay"],
@@ -130,6 +137,7 @@ TOOLS = (
     (play, ACTS),
     (seek, ACTS),
     (subtitles, ACTS),
+    (stop, ACTS),
 )
 
 

@@ -4,6 +4,8 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- cinema-mcp `stop` tool (cinemad's `stop` op), so the family can end a film. The rest of
+  #24 (pause, resume, status, volume, episodes, audio_track) is still to come.
 - Slow addons (#26, option 0): `request_timeout_s` (config, 240 s on the Pi) bounds each
   addon request separately from the `streams` wait. A request still running when
   `streams` returns finishes in the background and is cached. `streams` reports that addon

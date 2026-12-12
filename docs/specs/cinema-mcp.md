@@ -180,7 +180,16 @@ chosen track; for `delay`, `delay_ms`.
 > ✅ **Sign checked on the Pi (2026-12-12):** positive `delay_ms` shows subtitles later. The
 > first film needed +1200 ms with an addon subtitle.
 
-### 4.6 Server instructions
+### 4.6 `stop` (added after the first cut, for the family-room test)
+
+No arguments. `read_only_hint=False, destructive_hint=False`. Stops mpv and clears the screen.
+No resume point yet (#14).
+
+**Description:**
+> Stop the film that's playing and clear the screen. Use it when the user says stop, turn it
+> off, or we're done. To pick up later they'll need to ask for the film again.
+
+### 4.7 Server instructions
 
 The `MCPServer(instructions=…)` string, which OpenClaw shows the agent:
 

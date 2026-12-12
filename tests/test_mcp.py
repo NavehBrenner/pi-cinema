@@ -24,7 +24,7 @@ def stubs(sent: Sent, response: Response) -> dict[str, Handler]:
 
         return h
 
-    return {op: handler(op) for op in ("search", "streams", "play", "seek", "subtitles")}
+    return {op: handler(op) for op in ("search", "streams", "play", "seek", "subtitles", "stop")}
 
 
 async def call_tool(
@@ -74,6 +74,7 @@ def run(sock: Path, tool: str, args: dict[str, object], response: Response) -> t
         ("subtitles", {"action": "list"}, {"action": "list"}),
         ("subtitles", {"action": "set", "lang": "he"}, {"action": "set", "lang": "he"}),
         ("subtitles", {"action": "delay", "delay_ms": -500}, {"action": "delay", "delay_ms": -500}),
+        ("stop", {}, {}),
     ],
 )
 def test_sends_op_and_args_with_defaults(
@@ -157,7 +158,7 @@ def test_bad_args_are_rejected_before_sending(
     assert is_error and sent == []
 
 
-def test_lists_exactly_the_five_tools(sock: Path) -> None:
+def test_lists_exactly_the_tools(sock: Path) -> None:
     async def go() -> dict[str, bool | None]:
         async with Client(cinema_mcp.server) as client:
             tools = (await client.list_tools()).tools
@@ -170,4 +171,5 @@ def test_lists_exactly_the_five_tools(sock: Path) -> None:
         "play": False,
         "seek": False,
         "subtitles": False,
+        "stop": False,
     }
