@@ -8,6 +8,9 @@ Every PR that changes behaviour adds a line here, including findings from the ha
   of 1–15 GB first, then addon order. Each stream reports `quality` (e.g. `1080p HEVC`) and
   `size_gb`, parsed from labels and `behaviorHints`. Episodes skip the size preference
   for now.
+- Hardware finding (owner's addons): many releases are Hindi dubs. A stream whose label
+  names only languages outside `audio_langs` now ranks last (SPEC §6.3, v0.4), and labels
+  drop the leading film name so the release details fit in 80 characters.
 - Catalog (#5): `search` (Cinemeta), `episodes` and `streams` socket ops. Stream addons
   are queried in parallel (per-addon timeout from config, 12 s overall). Routing follows
   each manifest's `resources`/`types`/`idPrefixes`. Responses are cached for 10 min,

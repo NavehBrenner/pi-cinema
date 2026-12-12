@@ -6,6 +6,8 @@ import pytest
 
 from pi_cinema.catalog.rank import rank
 
+EN_HE = ("en", "he")
+
 
 def s(name: str, title: str = "", **hints: object) -> dict[str, object]:
     stream: dict[str, object] = {"name": name, "title": title, "url": "https://x.example/v"}
@@ -46,7 +48,7 @@ def s(name: str, title: str = "", **hints: object) -> dict[str, object]:
     ],
 )
 def test_parse(stream: dict[str, object], quality: str, size_gb: float | None) -> None:
-    (ranked,) = rank([("A", stream)], film=True)
+    (ranked,) = rank([("A", stream)], film=True, audio_langs=EN_HE, title="")
     assert (ranked.quality, ranked.size_gb) == (quality, size_gb)
 
 
@@ -62,7 +64,9 @@ def test_order() -> None:
         ("Third", s("??", "no tags")),
         ("Second", s("480p", "480p")),
     ]
-    names = [(r.addon, r.stream["name"]) for r in rank(found, film=True)]
+    names = [
+        (r.addon, r.stream["name"]) for r in rank(found, film=True, audio_langs=EN_HE, title="")
+    ]
     assert names == [
         ("Second", "1080p"),  # HEVC, size in range (beats First's in-range H.264 1080p)
         ("Second", "1080p"),  # HEVC, size unknown
@@ -74,7 +78,7 @@ def test_order() -> None:
         ("Third", "??"),  # unknown resolution
         ("First", "4k"),  # 2160p always last
     ]
-    sizes = [r.size_gb for r in rank(found, film=True)][:4]
+    sizes = [r.size_gb for r in rank(found, film=True, audio_langs=EN_HE, title="")][:4]
     assert sizes == [4.0, None, 40.0, 0.6]
 
 
@@ -83,10 +87,41 @@ def test_episodes_ignore_film_size() -> None:
         ("A", s("1080p", "S01E01 1080p x265 0.4 GB")),
         ("A", s("1080p", "S01E01 1080p x265 3 GB")),
     ]
-    assert [r.size_gb for r in rank(found, film=False)] == [0.4, 3.0]
-    assert [r.size_gb for r in rank(found, film=True)] == [3.0, 0.4]
+    assert [r.size_gb for r in rank(found, film=False, audio_langs=EN_HE, title="")] == [0.4, 3.0]
+    assert [r.size_gb for r in rank(found, film=True, audio_langs=EN_HE, title="")] == [3.0, 0.4]
 
 
 def test_ties_keep_addon_order() -> None:
     found = [("A", s("1080p x265 2 GB")), ("B", s("1080p x265 3 GB")), ("A", s("1080p x265 4 GB"))]
-    assert [r.size_gb for r in rank(found, film=True)] == [2.0, 3.0, 4.0]
+    assert [r.size_gb for r in rank(found, film=True, audio_langs=EN_HE, title="")] == [
+        2.0,
+        3.0,
+        4.0,
+    ]
+
+
+def test_foreign_only_dubs_go_last() -> None:
+    found = [
+        ("A", s("Example 1080p", "Show S01E01 1080p x265 · Hindi")),
+        ("A", s("Example 1080p", "Show S01E01 1080p x265 · Hindi, English")),
+        ("A", s("Example 720p", "Show S01E01 720p x264")),
+        ("A", s("Example 480p", "Show S01E01 480p · Tamil Telugu")),
+        ("A", s("Example 2160p", "Show S01E01 2160p · English")),
+    ]
+    ranked = rank(found, film=False, audio_langs=EN_HE, title="Show")
+    assert [(r.stream["name"], sorted(r.langs)) for r in ranked] == [
+        ("Example 1080p", ["en", "hi"]),  # dual audio is fine
+        ("Example 720p", []),  # no language named: not penalised
+        ("Example 2160p", ["en"]),
+        ("Example 1080p", ["hi"]),  # Hindi only, after everything usable
+        ("Example 480p", ["ta", "te"]),
+    ]
+    # With Hindi wanted, the Hindi-only release is ordinary again.
+    hindi = rank(found, film=False, audio_langs=("hi",), title="Show")
+    assert hindi[0].langs == {"hi"}
+
+
+def test_title_words_are_not_languages() -> None:
+    found = [("A", s("Example", "The French Dispatch 2021 1080p x265"))]
+    (r,) = rank(found, film=True, audio_langs=EN_HE, title="The French Dispatch")
+    assert r.langs == frozenset()

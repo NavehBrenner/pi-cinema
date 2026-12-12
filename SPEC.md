@@ -1,6 +1,6 @@
 # pi-cinema — specification
 
-**Status:** draft v0.3, 2026-12-12 (v0.3: qualety as the conformance gate, §4.1; v0.2: the agent repo is now hearth). Nothing is built yet. The first milestone (M0) is a
+**Status:** draft v0.4, 2026-12-12 (v0.4: audio language in stream ranking, §6.3; v0.3: qualety as the conformance gate, §4.1; v0.2: the agent repo is now hearth). Nothing is built yet. The first milestone (M0) is a
 manual hardware check, and parts of this spec stay provisional until it passes.
 
 ## 1. What this is
@@ -267,10 +267,13 @@ whose `resources` and `types` cover the request.
 1. Drop streams that have no `url`, or an `infoHash` only (torrent).
 2. Parse quality from `name`/`title`/`behaviorHints` (2160p/1080p/720p/480p), and codec
    (HEVC/x265/H.264) and size where they're present.
-3. Rank by: ≤1080p before 2160p (the projector is 1080p, and 4K wastes bandwidth and CPU),
-   then HEVC over H.264 at the same resolution, then a reasonable size (1–15 GB for a film),
-   then addon order in config.
-4. Return the top 6 with choice ids. The choice table keeps them for 30 minutes.
+3. Rank by: first, a stream whose label names audio languages, none of them in
+   `audio_langs` (a Hindi-only dub), goes after every other stream. Words of the title itself
+   don't count as languages. Then ≤1080p before 2160p (the projector is 1080p, and 4K wastes
+   bandwidth and CPU), then HEVC over H.264 at the same resolution, then a reasonable size
+   (1–15 GB for a film), then addon order in config.
+4. Return the top 6 with choice ids. The choice table keeps them for 30 minutes. Labels drop
+   a leading film name and year, since the reply carries the title already.
 
 The ranking is a pure function with fixture tests. It's the part most likely to need
 tuning.

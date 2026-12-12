@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from urllib.parse import quote
 
 from pi_cinema.catalog.addons import Addon, AddonError, Fetcher, as_list
@@ -69,7 +69,10 @@ def _stream_url(stream: Mapping[str, object]) -> str | None:
 
 
 class Catalog:
-    def __init__(self, config: CatalogConfig, choices: ChoiceTable) -> None:
+    def __init__(
+        self, config: CatalogConfig, choices: ChoiceTable, audio_langs: Sequence[str] = ()
+    ) -> None:
+        self._audio_langs = audio_langs
         fetcher = Fetcher(config.stream_timeout_s)
         self._meta = Addon(config.search_addon, fetcher)
         self._addons = [Addon(url, fetcher) for url in config.addons]
@@ -161,15 +164,17 @@ class Catalog:
         tasks = [asyncio.create_task(a.resource("stream", kind, item_id)) for a in self._addons]
         meta_task = asyncio.create_task(self._meta.resource("meta", kind, title_id))
         await asyncio.wait([*tasks, meta_task], timeout=STREAMS_TIMEOUT_S)
-        title = title_id
+        film_name = title_id
         if meta_task.done() and not meta_task.exception() and (found_meta := meta_task.result()):
             meta = found_meta.get("meta")
             if isinstance(meta, dict) and meta.get("name"):
-                title = clean(meta.get("name"), MAX_TITLE_CHARS)
+                film_name = clean(meta.get("name"), MAX_TITLE_CHARS)
         else:
             meta_task.cancel()
-        if season is not None:
-            title = f"{title} S{season:02d}E{episode:02d}"
+        title = film_name if season is None else f"{film_name} S{season:02d}E{episode:02d}"
+        # Addons start labels with the film's name (and year). The reply carries the title
+        # already, so drop it and spend the label's 80 characters on the release details.
+        leading_name = re.compile(rf"^{re.escape(film_name)}(\s*\(?\d{{4}}\)?)?\s*", re.I)
 
         found: list[tuple[str, Mapping[str, object]]] = []
         failed: list[JSON] = []
@@ -193,10 +198,10 @@ class Catalog:
                     found.append((name, stream))
 
         streams: list[JSON] = []
-        for r in rank(found, film=season is None)[: self._max_streams]:
-            label = clean(
-                f"{r.stream.get('name', '')} {r.stream.get('title', '')}", MAX_LABEL_CHARS
-            )
+        ranked = rank(found, film=season is None, audio_langs=self._audio_langs, title=film_name)
+        for r in ranked[: self._max_streams]:
+            text = clean(f"{r.stream.get('name', '')} {r.stream.get('title', '')}", 1000)
+            label = leading_name.sub("", text)[:MAX_LABEL_CHARS]
             url = _stream_url(r.stream) or ""
             choice_id = self._choices.add(Choice(url, title, label, r.addon))
             streams.append(
