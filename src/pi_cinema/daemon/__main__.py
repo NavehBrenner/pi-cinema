@@ -11,6 +11,8 @@ from pathlib import Path
 
 from pi_cinema.daemon.config import ConfigError, load_config
 from pi_cinema.daemon.server import Handler, RedactingFormatter, serve
+from pi_cinema.player.mpv import Mpv
+from pi_cinema.player.player import Player
 from pi_cinema.protocol import Response
 
 log = logging.getLogger("cinemad")
@@ -34,12 +36,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 
     try:
-        load_config(args.config_dir)
+        config = load_config(args.config_dir)
     except ConfigError as e:
         log.error("refusing to start: %s", e)
         return 2
-    handlers: dict[str, Handler] = {"ping": _ping}
+    mpv = Mpv(config.player, args.socket.parent / "mpv.sock")
+    player = Player(mpv)
+    handlers: dict[str, Handler] = {
+        "ping": _ping,
+        "status": player.status,
+        "pause": player.pause,
+        "resume": player.resume,
+        "seek": player.seek,
+        "subtitles": player.subtitles,
+        "audio_track": player.audio_track,
+        "volume": player.volume,
+        "stop": player.stop,
+    }
     with asyncio.Runner() as runner:
+        runner.run(mpv.start())
         server = runner.run(serve(args.socket, handlers, group=args.socket_group or None))
         log.info("listening on %s", args.socket)
         runner.run(server.serve_forever())

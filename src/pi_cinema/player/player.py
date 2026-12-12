@@ -1,0 +1,169 @@
+"""Playback ops for the control socket (SPEC §5): status, pause, seek, tracks, volume, stop.
+
+Each op takes the request's ``args`` and returns a Response. Bad arguments and "nothing is
+playing" raise Refused, which the server turns into ``ok: false``. Loading a URL is not an
+op: only cinemad itself does that (``Mpv.command("loadfile", …)``), so the agent can never
+supply one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TypeVar
+
+from pi_cinema.player.mpv import LANG_ALIASES, Mpv
+from pi_cinema.protocol import JSON, JSONObject, Refused, Response
+
+T = TypeVar("T")
+
+MAX_SUB_DELAY_MS = 10_000
+MAX_VOLUME = 100
+# Track titles come from the media file: third-party text that reaches the model (SPEC §3).
+MAX_LABEL = 80
+
+
+def _arg(args: Mapping[str, object], key: str, kind: type[T], default: T | None = None) -> T:
+    value = args.get(key, default)
+    if value is None:
+        raise Refused(f"'{key}' is required")
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+        raise Refused(f"'{key}' must be {kind.__name__}")
+    return value
+
+
+def _number(value: object) -> float | None:
+    """mpv sends doubles, but JSON doesn't promise a float type survives the round trip."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
+def _clean(value: object) -> str:
+    return "".join(c for c in str(value) if c.isprintable())[:MAX_LABEL]
+
+
+class Player:
+    def __init__(self, mpv: Mpv) -> None:
+        self._mpv = mpv
+
+    async def _require_media(self) -> float:
+        duration = _number(await self._mpv.get("duration"))
+        if await self._mpv.get("idle-active") is not False or duration is None:
+            raise Refused("nothing is playing")
+        return duration
+
+    async def _tracks(self, kind: str) -> list[dict[str, object]]:
+        tracks = await self._mpv.get("track-list")
+        if not isinstance(tracks, list):
+            return []
+        return [t for t in tracks if isinstance(t, dict) and t.get("type") == kind]
+
+    @staticmethod
+    def _describe(track: Mapping[str, object]) -> JSONObject:
+        tid = track.get("id")
+        out: JSONObject = {"track_id": tid if isinstance(tid, int) else None}
+        for key in ("lang", "title"):
+            if key in track:
+                out[key] = _clean(track[key])
+        out["external"] = track.get("external") is True
+        out["selected"] = track.get("selected") is True
+        return out
+
+    async def _select(self, kind: str, prop: str, args: Mapping[str, object]) -> Response:
+        tracks = await self._tracks(kind)
+        if "track_id" in args:
+            wanted = _arg(args, "track_id", int)
+            match = [t for t in tracks if t.get("id") == wanted]
+        else:
+            lang = _arg(args, "lang", str).lower()
+            names = {lang, *LANG_ALIASES.get(lang, ())}
+            match = [t for t in tracks if str(t.get("lang", "")).lower() in names]
+        if not match:
+            raise Refused(f"no such {kind} track")
+        await self._mpv.command("set_property", prop, match[0].get("id"))
+        return Response(True, f"{kind} track set", self._describe(match[0]))
+
+    async def status(self, args: Mapping[str, object]) -> Response:
+        if await self._mpv.get("idle-active") is not False:
+            return Response(True, "nothing is playing", {"state": "idle"})
+        data: JSONObject = {}
+        duration = _number(await self._mpv.get("duration"))
+        if duration is None:
+            data["state"] = "loading"
+        else:
+            data["state"] = "paused" if await self._mpv.get("pause") is True else "playing"
+            data["duration_s"] = round(duration)
+        position = _number(await self._mpv.get("time-pos"))
+        if position is not None:
+            data["position_s"] = round(position)
+        volume = _number(await self._mpv.get("volume"))
+        if volume is not None:
+            data["volume"] = round(volume)
+        data["title"] = _clean(await self._mpv.get("media-title"))
+        for kind, key in (("sub", "subtitle"), ("audio", "audio")):
+            selected: JSON = None
+            for track in await self._tracks(kind):
+                if track.get("selected") is True:
+                    selected = self._describe(track)
+            data[key] = selected
+        return Response(True, f"{data['state']}: {data['title']}", data)
+
+    async def pause(self, args: Mapping[str, object]) -> Response:
+        await self._require_media()
+        await self._mpv.command("set_property", "pause", True)
+        return Response(True, "paused")
+
+    async def resume(self, args: Mapping[str, object]) -> Response:
+        await self._require_media()
+        await self._mpv.command("set_property", "pause", False)
+        return Response(True, "playing")
+
+    async def stop(self, args: Mapping[str, object]) -> Response:
+        # ponytail: no resume point yet; state.py gets that in M6 (#14).
+        await self._mpv.command("stop")
+        return Response(True, "stopped")
+
+    async def seek(self, args: Mapping[str, object]) -> Response:
+        seconds = _arg(args, "seconds", int)
+        mode = _arg(args, "mode", str, "relative")
+        if mode not in ("relative", "absolute"):
+            raise Refused("'mode' must be relative or absolute")
+        duration = await self._require_media()
+        position = _number(await self._mpv.get("time-pos"))
+        base = position if mode == "relative" and position is not None else 0.0
+        target = min(max(base + seconds, 0.0), duration)
+        await self._mpv.command("seek", target, "absolute")
+        return Response(True, f"at {round(target)}s", {"position_s": round(target)})
+
+    async def subtitles(self, args: Mapping[str, object]) -> Response:
+        action = _arg(args, "action", str)
+        await self._require_media()
+        if action == "list":
+            tracks: list[JSON] = [self._describe(t) for t in await self._tracks("sub")]
+            return Response(True, f"{len(tracks)} subtitle track(s)", {"tracks": tracks})
+        if action == "set":
+            return await self._select("sub", "sid", args)
+        if action == "off":
+            await self._mpv.command("set_property", "sid", "no")
+            return Response(True, "subtitles off")
+        if action == "delay":
+            ms = _arg(args, "delay_ms", int)
+            ms = min(max(ms, -MAX_SUB_DELAY_MS), MAX_SUB_DELAY_MS)
+            await self._mpv.command("set_property", "sub-delay", ms / 1000)
+            return Response(True, f"subtitle delay {ms} ms", {"delay_ms": ms})
+        raise Refused("'action' must be list, set, off or delay")
+
+    async def audio_track(self, args: Mapping[str, object]) -> Response:
+        action = _arg(args, "action", str)
+        await self._require_media()
+        if action == "list":
+            tracks: list[JSON] = [self._describe(t) for t in await self._tracks("audio")]
+            return Response(True, f"{len(tracks)} audio track(s)", {"tracks": tracks})
+        if action == "set":
+            return await self._select("audio", "aid", args)
+        raise Refused("'action' must be list or set")
+
+    async def volume(self, args: Mapping[str, object]) -> Response:
+        level = min(max(_arg(args, "level", int), 0), MAX_VOLUME)
+        await self._mpv.command("set_property", "volume", level)
+        return Response(True, f"volume {level}", {"volume": level})
