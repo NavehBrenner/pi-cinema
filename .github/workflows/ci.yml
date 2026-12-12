@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The job id is the required status check on main. Don't rename it without
+  # updating branch protection.
+  check:
+    # Pinned image, like the dependencies: bump deliberately.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # setup-uv publishes no floating major tags, so this is exact.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      # Python comes from .python-version (3.11, the Pi's). --locked fails on a
+      # stale uv.lock instead of resolving something nobody has tested.
+      - name: Install
+        run: uv sync --locked
+
+      # The same poe tasks as `poe check`, one step each so failures are legible.
+      - name: Lint (ruff)
+        run: uv run --locked poe lint
+
+      - name: Type check (mypy)
+        run: uv run --locked poe typecheck
+
+      - name: Structural rules (qualety)
+        run: uv run --locked poe structure
+
+      - name: Tests (pytest)
+        run: uv run --locked poe test

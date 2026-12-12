@@ -7,4 +7,4 @@ seeking and power-off are all commands too.
 It plugs into [hearth](https://github.com/NavehBrenner/hearth) as an
 MCP server for a dedicated OpenClaw agent.
 
-**Status:** spec only. Start with [SPEC.md](SPEC.md). Milestone M0 is a manual hardware check.
+**Status:** scaffolding. Start with [SPEC.md](SPEC.md), then [AGENTS.md](AGENTS.md). `uv sync && uv run poe check` is the gate.
