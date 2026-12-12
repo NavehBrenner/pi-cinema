@@ -1,9 +1,8 @@
 """Playback ops for the control socket (SPEC §5): status, pause, seek, tracks, volume, stop.
 
 Each op takes the request's ``args`` and returns a Response. Bad arguments and "nothing is
-playing" raise Refused, which the server turns into ``ok: false``. Loading a URL is not an
-op: only cinemad itself does that (``Mpv.command("loadfile", …)``), so the agent can never
-supply one.
+playing" raise Refused, which the server turns into ``ok: false``. No op takes a URL:
+``play`` takes a choice id from ``streams`` and resolves it in the choice table.
 """
 
 from __future__ import annotations
@@ -12,14 +11,21 @@ from collections.abc import Mapping
 from typing import TypeVar
 
 from pi_cinema.player.mpv import LANG_ALIASES, Mpv
-from pi_cinema.protocol import JSON, JSONObject, Refused, Response
+from pi_cinema.protocol import (
+    JSON,
+    MAX_LABEL_CHARS,
+    MAX_TITLE_CHARS,
+    JSONObject,
+    Refused,
+    Response,
+    clean,
+)
+from pi_cinema.state import ChoiceTable
 
 T = TypeVar("T")
 
 MAX_SUB_DELAY_MS = 10_000
 MAX_VOLUME = 100
-# Track titles come from the media file: third-party text that reaches the model (SPEC §3).
-MAX_LABEL = 80
 
 
 def _arg(args: Mapping[str, object], key: str, kind: type[T], default: T | None = None) -> T:
@@ -38,13 +44,25 @@ def _number(value: object) -> float | None:
     return None
 
 
-def _clean(value: object) -> str:
-    return "".join(c for c in str(value) if c.isprintable())[:MAX_LABEL]
-
-
 class Player:
-    def __init__(self, mpv: Mpv) -> None:
+    def __init__(self, mpv: Mpv, choices: ChoiceTable) -> None:
         self._mpv = mpv
+        self._choices = choices
+
+    async def play(self, args: Mapping[str, object]) -> Response:
+        # ponytail: `resume` is accepted and ignored until resume points land (M6, #14);
+        # projector power-on is #9.
+        _arg(args, "resume", bool, True)
+        choice = self._choices.get(_arg(args, "choice_id", str))
+        if choice is None:
+            raise Refused("that choice has expired or doesn't exist; ask for streams again")
+        await self._mpv.command("set_property", "force-media-title", choice.title)
+        await self._mpv.command("loadfile", choice.url, "replace")
+        return Response(
+            True,
+            f"playing {choice.title} ({choice.label}, from {choice.addon})",
+            {"title": choice.title, "label": choice.label, "addon": choice.addon},
+        )
 
     async def _require_media(self) -> float:
         duration = _number(await self._mpv.get("duration"))
@@ -64,7 +82,7 @@ class Player:
         out: JSONObject = {"track_id": tid if isinstance(tid, int) else None}
         for key in ("lang", "title"):
             if key in track:
-                out[key] = _clean(track[key])
+                out[key] = clean(track[key], MAX_LABEL_CHARS)
         out["external"] = track.get("external") is True
         out["selected"] = track.get("selected") is True
         return out
@@ -99,7 +117,7 @@ class Player:
         volume = _number(await self._mpv.get("volume"))
         if volume is not None:
             data["volume"] = round(volume)
-        data["title"] = _clean(await self._mpv.get("media-title"))
+        data["title"] = clean(await self._mpv.get("media-title"), MAX_TITLE_CHARS)
         for kind, key in (("sub", "subtitle"), ("audio", "audio")):
             selected: JSON = None
             for track in await self._tracks(kind):

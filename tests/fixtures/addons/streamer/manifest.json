@@ -1,0 +1,8 @@
+{
+ "id": "example.streamer",
+ "name": "Example Streams",
+ "version": "1.0.0",
+ "resources": [{"name": "stream", "types": ["movie", "series"], "idPrefixes": ["tt"]}],
+ "types": ["movie", "series"],
+ "catalogs": []
+}

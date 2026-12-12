@@ -1,0 +1,9 @@
+{
+ "id": "example.second",
+ "name": "Second Source",
+ "version": "0.1.0",
+ "resources": ["stream"],
+ "types": ["movie"],
+ "idPrefixes": ["tt"],
+ "catalogs": []
+}
