@@ -73,4 +73,4 @@ whose upstream fix has shipped.
 
 | rule | why off | upstream |
 |---|---|---|
-| *(none)* | | |
+| `python/no-unnecessary-def` | False positive: it doesn't read `[project.scripts]`, so a short console-script `main()` (cinema-mcp's) counts as unused, and inlining isn't possible. Re-enable via the tracking issue once upstream ships | [qualety#152](https://github.com/NavehBrenner/qualety/issues/152) |

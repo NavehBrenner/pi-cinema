@@ -4,10 +4,13 @@ version = "0.0.1"
 description = "Streaming tools for a family agent on a Raspberry Pi (see SPEC.md)"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "mcp>=2.3,<3",
+]
 
 [project.scripts]
 cinemad = "pi_cinema.daemon.__main__:main"
+cinema-mcp = "pi_cinema.mcp.__main__:main"
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

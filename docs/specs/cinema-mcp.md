@@ -66,9 +66,9 @@ Reply, one line:
 
 **`protocol.py` gains its client half here.** `Request` and the line codec were left out of
 #3 deliberately, because qualety's `no-unnecessary-def`/`-class` rejects code with no second
-user in `src/`. This server is that second user. Add `Request` and an
-`encode_request`/`decode_response` pair (or one `call()` helper) to `protocol.py`, and have
-cinemad's `dispatch` keep its own parsing unless sharing is free.
+user in `src/`. This server is that second user. As built, that's one `call()` helper in
+`protocol.py`, with no `Request` class (nothing else would use it), and
+cinemad's `dispatch` keeps its own parsing.
 
 ## 4. Tools
 
@@ -214,7 +214,7 @@ show the socket path, but never a URL (and there are none here to show).
 
 ```
 src/pi_cinema/protocol.py        + Request, client codec (§3)
-src/pi_cinema/mcp/__main__.py    the server: MCPServer, five @server.tool functions, main()
+src/pi_cinema/mcp/__main__.py    the server: MCPServer, five tool functions, TOOLS, main()
 tests/test_mcp.py                tests (§9)
 pyproject.toml                   + dependency, + script
 ```
@@ -222,8 +222,15 @@ pyproject.toml                   + dependency, + script
 - **SDK:** `mcp>=2.3,<3` (2.3.0 is current; hearth runs 2.0.0 on the Pi with the same API).
 - ⚠️ **The class is `MCPServer` (`from mcp.server.mcpserver import MCPServer`), not
   `FastMCP`.** `mcp.server.fastmcp` was removed in 2.0. Most examples and most model memory
-  still say FastMCP. Copy the decorator shape from hearth's `src/wpa_mcp/__main__.py`:
-  `@server.tool(name=…, description=…, annotations=ToolAnnotations(…))`.
+  still say FastMCP.
+- **Registration (as built):** not hearth's `@server.tool(…)` decorator, because qualety
+  counts a decorated function as unused (see §8). The tools are plain module-level
+  functions whose docstrings are their descriptions. `main()` registers each one from a
+  `TOOLS` table with `server.add_tool(fn, description=…, annotations=…)`, after collapsing
+  the docstring's whitespace (the SDK passes docstrings through raw).
+- **Return type (as built):** `dict[str, object]`. pydantic can't build an output schema
+  from the recursive `JSON` alias, and a `Mapping` return gets wrapped in `{"result": …}`.
+  A `dict` return keeps the structured result flat.
 - **Annotations:** `search` and `streams` are `read_only_hint=True`. `play`, `seek` and
   `subtitles` are `read_only_hint=False, destructive_hint=False`.
 - **Entry point:** `[project.scripts] cinema-mcp = "pi_cinema.mcp.__main__:main"`, with
@@ -241,12 +248,15 @@ pyproject.toml                   + dependency, + script
 ## 8. Rules this code must pass (`uv run poe check`)
 
 - **mypy strict with hearth's flags.** `disallow_any_explicit` means no `Any`; use the
-  `JSON` alias from `protocol.py`. `disallow_any_decorated`: hearth's decorated tools pass
-  it on the same SDK. If yours don't, the fix is a typed return (`dict[str, JSON]`), not an
-  ignore.
+  `JSON` alias from `protocol.py` for arguments and `object` for values. `Callable[..., …]`
+  counts as an explicit `Any`, so the `TOOLS` table is a tuple of pairs, not a typed dict.
 - **qualety.** Tests don't count as uses, and there are no inline ignores. A helper needs
-  two callers in `src/`. The five tools share one `_call(op, args)`, which is fine.
-  Decorated tool functions count as used through the decorator.
+  two callers in `src/`, unless it's over 10 lines or has nested control flow. The five
+  tools call `protocol.call()` directly. **Correction:** decorated functions do *not*
+  count as used. Being passed as a value (the `TOOLS` table) does. `main()` is still
+  flagged because qualety doesn't read `[project.scripts]`, so the rule is off repo-wide
+  until [qualety#152](https://github.com/NavehBrenner/qualety/issues/152) ships. #23
+  tracks turning it back on.
 - **The `single-source-threshold` rule** fires on a second definition of the same constant.
   Don't redeclare the 30-minute TTL, the 10 000 ms delay bound or similar. The `Field`
   bounds in signatures are schema for the model, so give them their own names (e.g.

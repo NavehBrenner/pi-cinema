@@ -4,6 +4,17 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- cinema-mcp, first cut (#10): a stdio MCP server (`cinema-mcp --socket PATH`, default
+  `/run/pi-cinema/control.sock`) with five tools: `search`, `streams`, `play`, `seek`,
+  `subtitles`. Each call is one request on a fresh socket connection, with a 120 s
+  timeout and no retries. The result is cinemad's `data` flattened, plus `ok` and
+  `message`. A missing service, a timeout or a bad reply each become a fixed message,
+  with details on stderr only. Argument bounds are in the tool schemas, so bad args are
+  rejected before anything is sent. Client half in `protocol.call`. Still to confirm on
+  the Pi: the sign of mpv's `sub-delay` (the `subtitles` description assumes positive
+  means later) and OpenClaw's own tool-call timeout.
+- qualety's `python/no-unnecessary-def` is off for now (it can't see `[project.scripts]`
+  entry points, qualety#152). #23 turns it back on.
 - Addon subtitles on `play` (#5): subtitle addons are asked for the release (by
   `videoHash`/`videoSize`/`filename` when the stream gives them), in parallel with mpv
   opening the stream. The first preferred language wins: an addon subtitle beats an
