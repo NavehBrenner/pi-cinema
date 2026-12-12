@@ -1,6 +1,6 @@
 # pi-cinema — specification
 
-**Status:** draft v0.2, 2026-12-12 (v0.2: the agent repo is now hearth; §8 waits for its OpenClaw upgrade). Nothing is built yet. The first milestone (M0) is a
+**Status:** draft v0.3, 2026-12-12 (v0.3: qualety as the conformance gate, §4.1; v0.2: the agent repo is now hearth). Nothing is built yet. The first milestone (M0) is a
 manual hardware check, and parts of this spec stay provisional until it passes.
 
 ## 1. What this is
@@ -117,6 +117,11 @@ Same conventions as hearth, so the same habits and CI apply:
 
 - **Python 3.11** (the Pi's version), **uv** with a committed `uv.lock`, CI runs `--locked`
 - **mypy strict** with hearth's extra flags, plus `pytest`. CI runs both on 3.11
+- **ruff** for lint and format, and **[qualety](https://github.com/NavehBrenner/qualety)** for
+  structural conformance (§4.1). Wired as `poe` tasks the same way as in `kevin`: `poe check`
+  = lint → typecheck → structure → test, and CI runs the same steps
+- Pins are bounded. `ruff` and `qualety` are pre-1.0 and gate CI, so their ceiling is the
+  **minor** (`qualety>=0.4,<0.5`), as in kevin's AGENTS.md
 - `CHANGELOG.md` updated in every PR that changes behaviour, including findings from the
   hardware
 - `AGENTS.md` with the same rules: plan before change, `.local/` for machine-local
@@ -130,6 +135,7 @@ pi-cinema/
 ├── AGENTS.md
 ├── CHANGELOG.md
 ├── pyproject.toml / uv.lock / .python-version
+├── qualety.config.json        structural rules (§4.1)
 ├── src/pi_cinema/
 │   ├── daemon/                cinemad: socket server, wiring
 │   ├── catalog/               Stremio addon client, ranking, sanitising
@@ -151,6 +157,48 @@ pi-cinema/
     ├── fixtures/addons/       recorded addon JSON. CI never calls a live addon
     └── fakes/                 fake mpv IPC server, fake PJLink server
 ```
+
+### 4.1 Conformance with qualety
+
+`poe structure` runs `python -m qualety check` (the venv-safe entry point kevin uses). It is
+part of `poe check`, gates every PR in CI, and is the conformance bar for any agent writing
+code in this repo. Passing it is part of "done" for every issue.
+
+Starting config:
+
+```json
+{
+  "plugins": ["@qualety/python"],
+  "ruff": false,
+  "rules": {
+    "python/single-source-threshold": ["error", {
+      "names": ["*_TTL*", "*_MINUTES", "*_MIN", "MAX_*", "*_GB"],
+      "arms": { "exact": true, "normalized": true, "embedNames": false }
+    }]
+  }
+}
+```
+
+- **`@qualety/python` recommended set, all on.** This is a new repo with no legacy, so it
+  starts strict: `no-unnecessary-def`/`-class`, `public-exports-tested`, `require-typed-public`,
+  `no-public-any`, `no-mutable-default`, `no-bare-except`, `no-silent-except`,
+  `no-open-without-with`, `no-sys-path-hack`. The `self._attr.method()` false positive that
+  made kevin turn the first two off is fixed upstream (qualety #132, before 0.4.0).
+- **`"ruff": false`.** Ruff already gates through `poe lint` with this repo's own settings, so
+  qualety's bundled ruff phase would be a second source of truth (kevin found 120 false
+  findings that way).
+- **`single-source-threshold` on (name and token arms, no embeddings).** pi-cinema is full of
+  outcome-deciding numbers: addon timeouts, the 1080p ranking cap, size bounds, choice-id TTL,
+  auto-off minutes. Each must live in exactly one place (config or one constants module), not
+  be redeclared in the player and the ranker. Exact names always match. The normalized arm is
+  gated by qualety's keyword list (`timeout`, `cap`, `limit`, `threshold`, …) plus the `names`
+  globs above for pi-cinema's TTLs, minutes and size bounds. The embedding arm is off, so this
+  needs no `@qualety/dry` and no model.
+- **Turning a rule off needs a written reason.** Same rule as kevin: an `"off"` entry gets a row
+  in AGENTS.md saying why, with an upstream issue link if it's a false positive. Re-check the
+  list whenever qualety is bumped.
+- **Not in v1:** `@qualety/dry` (needs the `dupehound` binary, and MiniLM weights for semantic
+  DRY). Revisit once the codebase is big enough for duplication to be a real risk.
 
 ## 5. Agent tools (MCP surface)
 
