@@ -1,0 +1,10 @@
+{
+  "plugins": ["@qualety/python"],
+  "ruff": false,
+  "rules": {
+    "python/single-source-threshold": ["error", {
+      "names": ["*_TTL*", "*_MINUTES", "*_MIN", "MAX_*", "*_GB"],
+      "arms": { "exact": true, "normalized": true, "embedNames": false }
+    }]
+  }
+}
