@@ -14,13 +14,18 @@ import pytest
 from pi_cinema.daemon.config import PlayerConfig
 from pi_cinema.player.mpv import Mpv, MpvError, expand_langs
 from pi_cinema.player.player import Player
-from pi_cinema.protocol import Refused
+from pi_cinema.protocol import JSONObject, Refused, Response
 from pi_cinema.state import Choice, ChoiceTable
 
 FAKE = [sys.executable, str(Path(__file__).parent / "fakes" / "fake_mpv.py")]
 URL = "https://media.example/films/night.mkv"
 
 Scenario = Callable[[Mpv, Player], Awaitable[None]]
+LANGS = ("he", "en")
+
+
+async def no_subtitles(choice: Choice) -> list[tuple[str, str]]:
+    return []
 
 
 def run(tmp_path: Path, scenario: Scenario, config: PlayerConfig | None = None) -> None:
@@ -28,7 +33,7 @@ def run(tmp_path: Path, scenario: Scenario, config: PlayerConfig | None = None) 
         mpv = Mpv(config or PlayerConfig(), tmp_path / "mpv.sock", FAKE)
         await mpv.start()
         try:
-            await scenario(mpv, Player(mpv, ChoiceTable()))
+            await scenario(mpv, Player(mpv, ChoiceTable(), LANGS, no_subtitles))
         finally:
             await mpv.close()
 
@@ -208,7 +213,7 @@ def test_not_running(tmp_path: Path) -> None:
         mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", [str(tmp_path / "no-mpv")])
         await mpv.start()
         try:
-            await scenario(mpv, Player(mpv, ChoiceTable()))
+            await scenario(mpv, Player(mpv, ChoiceTable(), LANGS, no_subtitles))
         finally:
             await mpv.close()
 
@@ -223,9 +228,11 @@ def test_play_resolves_a_choice(tmp_path: Path) -> None:
         mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE)
         await mpv.start()
         try:
-            p = Player(mpv, choices)
+            p = Player(mpv, choices, LANGS, no_subtitles)
             played = await p.play({"choice_id": choice_id})
-            assert played.message == "playing Night of the Living Dead (Archive 480p, from Archive)"
+            assert played.message == (
+                "playing Night of the Living Dead (Archive 480p, from Archive), en subtitles"
+            )
             status = (await p.status({})).data
             assert status["state"] == "playing" and status["title"] == "Night of the Living Dead"
             for bad in ({"choice_id": "c99"}, {}, {"choice_id": choice_id, "resume": "yes"}):
@@ -235,3 +242,65 @@ def test_play_resolves_a_choice(tmp_path: Path) -> None:
             await mpv.close()
 
     asyncio.run(go())
+
+
+def play_with(
+    tmp_path: Path, subs: list[tuple[str, str]], langs: tuple[str, ...], url: str = URL
+) -> tuple[Response, JSONObject]:
+    choices = ChoiceTable()
+    choice_id = choices.add(Choice(url, "Dune: Part Two", "1080p", "Example"))
+
+    async def find(choice: Choice) -> list[tuple[str, str]]:
+        return subs
+
+    async def go() -> tuple[Response, JSONObject]:
+        mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE)
+        await mpv.start()
+        try:
+            p = Player(mpv, choices, langs, find)
+            played = await p.play({"choice_id": choice_id})
+            return played, (await p.status({})).data
+        finally:
+            await mpv.close()
+
+    return asyncio.run(go())
+
+
+HE = ("heb", "https://subs.example.org/101.srt")
+EN = ("eng", "https://subs.example.org/102.srt")
+
+
+def test_play_prefers_addon_subtitle_in_first_language(tmp_path: Path) -> None:
+    played, status = play_with(tmp_path, [EN, HE], ("he", "en"))
+    assert played.message.endswith(", he subtitles")
+    assert status["subtitle"] == {
+        "track_id": 3,
+        "lang": "he",
+        "title": "he (addon)",
+        "external": True,
+        "selected": True,
+    }
+
+
+def test_play_falls_back_to_embedded(tmp_path: Path) -> None:
+    # No Hebrew anywhere; English exists both ways, and the addon's copy wins.
+    played, status = play_with(tmp_path, [EN], ("he", "en"))
+    subtitle = status["subtitle"]
+    assert isinstance(subtitle, dict) and subtitle["external"] is True
+
+    # No addon subtitles at all: the embedded English track.
+    played, status = play_with(tmp_path, [], ("he", "en"))
+    subtitle = status["subtitle"]
+    assert isinstance(subtitle, dict) and subtitle["external"] is False
+    assert subtitle["lang"] == "eng" and played.message.endswith(", en subtitles")
+
+
+def test_play_without_a_matching_language(tmp_path: Path) -> None:
+    played, status = play_with(tmp_path, [HE, EN], ("de",))
+    assert played.message.endswith("no subtitles in de")
+    assert status["subtitle"] is None
+
+
+def test_play_stream_that_wont_open(tmp_path: Path) -> None:
+    with pytest.raises(Refused, match="wouldn't open"):
+        play_with(tmp_path, [], ("he",), url="https://media.example/unopenable.mkv")

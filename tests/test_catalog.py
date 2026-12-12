@@ -163,6 +163,12 @@ def test_streams_movie(base: str) -> None:
         title="Dune: Part Two",
         label=str(first["label"]),
         addon="Example Streams",
+        kind="movie",
+        item_id="tt15239678",
+        extra=(
+            "videoHash=8e245d9679d31e12&videoSize=4509715660"
+            "&filename=Dune.Part.Two.2024.1080p.WEB-DL.x265.mkv"
+        ),
     )
 
 
@@ -217,3 +223,23 @@ def test_choice_table_expires() -> None:
     now[0] = CHOICE_TTL_S + 1
     assert table.get("c1") is None
     assert table.add(choice) == "c3"
+
+
+def test_subtitles_for_the_release(base: str) -> None:
+    choices = ChoiceTable()
+    catalog = Catalog(config(base, "streamer", "subsonly", "broken"), choices)
+    streams = call(catalog, "streams", title_id="tt15239678").data["streams"]
+    assert isinstance(streams, list) and isinstance(streams[0], dict)
+    choice = choices.get(str(streams[0]["choice_id"]))
+    assert choice is not None
+
+    # Only the subtitles addon is asked; the broken one is skipped; non-http and
+    # language-less entries drop out.
+    assert asyncio.run(catalog.subtitles(choice)) == [
+        ("heb", "https://subs.example.org/dl/101.srt"),
+        ("eng", "https://subs.example.org/dl/102.srt"),
+    ]
+    # A release without hints asks the plain route, which has no fixture here: nothing.
+    plain = Choice("https://x.example/v", "t", "l", "a", kind="movie", item_id="tt15239678")
+    assert asyncio.run(catalog.subtitles(plain)) == []
+    assert asyncio.run(Catalog(config(base), choices).subtitles(choice)) == []

@@ -10,7 +10,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from pi_cinema.catalog.addons import Addon, AddonError, Fetcher, as_list
 from pi_cinema.catalog.rank import rank
@@ -73,6 +73,7 @@ class Catalog:
         self, config: CatalogConfig, choices: ChoiceTable, audio_langs: Sequence[str] = ()
     ) -> None:
         self._audio_langs = audio_langs
+        self._timeout_s = config.stream_timeout_s
         fetcher = Fetcher(config.stream_timeout_s)
         self._meta = Addon(config.search_addon, fetcher)
         self._addons = [Addon(url, fetcher) for url in config.addons]
@@ -203,7 +204,16 @@ class Catalog:
             text = clean(f"{r.stream.get('name', '')} {r.stream.get('title', '')}", 1000)
             label = leading_name.sub("", text)[:MAX_LABEL_CHARS]
             url = _stream_url(r.stream) or ""
-            choice_id = self._choices.add(Choice(url, title, label, r.addon))
+            hints = r.stream.get("behaviorHints")
+            extra = ""
+            if isinstance(hints, dict):
+                extra = urlencode(
+                    {k: hints[k] for k in ("videoHash", "videoSize", "filename") if k in hints},
+                    quote_via=quote,
+                )
+            choice_id = self._choices.add(
+                Choice(url, title, label, r.addon, kind=kind, item_id=item_id, extra=extra)
+            )
             streams.append(
                 {
                     "choice_id": choice_id,
@@ -220,3 +230,30 @@ class Catalog:
         if failed:
             message += f"; no answer from {', '.join(str(f) for f in failed)}"
         return Response(True, message, {"title": title, "streams": streams, "failed": failed})
+
+    async def subtitles(self, choice: Choice) -> list[tuple[str, str]]:
+        """``(lang, url)`` from every addon serving subtitles for this release, in addon
+        order and then each addon's own order (best match first). Failures are skipped."""
+        tasks = [
+            asyncio.create_task(a.resource("subtitles", choice.kind, choice.item_id, choice.extra))
+            for a in self._addons
+        ]
+        if not tasks:
+            return []
+        await asyncio.wait(tasks, timeout=self._timeout_s)
+        found: list[tuple[str, str]] = []
+        for addon, task in zip(self._addons, tasks, strict=True):
+            if not task.done():
+                task.cancel()
+                log.warning("subtitles from %s: no answer in time", addon.host)
+                continue
+            if error := task.exception():
+                log.warning("subtitles from %s failed: %s", addon.host, error)
+                continue
+            for sub in as_list((task.result() or {}).get("subtitles")):
+                if not isinstance(sub, dict):
+                    continue
+                url, lang = sub.get("url"), sub.get("lang")
+                if isinstance(url, str) and url.startswith(("https://", "http://")) and lang:
+                    found.append((str(lang).lower(), url))
+        return found

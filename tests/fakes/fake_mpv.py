@@ -73,6 +73,8 @@ class Fake:
                 value = False
             self.props[key] = value
             return "success", None
+        if name == "loadfile" and "unopenable" in str(args[0]):
+            return "success", None  # mpv accepts the command, then fails to open: stays idle
         if name == "loadfile":
             self.tracks = [dict(t) for t in EMBEDDED]
             title = self.props["force-media-title"] or str(args[0]).rsplit("/", 1)[-1]

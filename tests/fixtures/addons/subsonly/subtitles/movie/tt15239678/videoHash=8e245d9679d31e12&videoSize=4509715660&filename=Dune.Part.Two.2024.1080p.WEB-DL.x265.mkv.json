@@ -1,0 +1,8 @@
+{
+ "subtitles": [
+  {"id": "101", "url": "https://subs.example.org/dl/101.srt", "lang": "heb"},
+  {"id": "102", "url": "https://subs.example.org/dl/102.srt", "lang": "eng"},
+  {"id": "103", "url": "javascript:alert(1)", "lang": "heb"},
+  {"id": "104", "url": "https://subs.example.org/dl/104.srt"}
+ ]
+}
