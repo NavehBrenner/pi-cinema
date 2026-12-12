@@ -1,1 +1,4 @@
-{"streams": [{"name": "Second 720p", "title": "Dune Part Two 720p", "url": "http://plain.example.org/dune2-720p.mp4"}]}
+{"streams": [
+ {"name": "Dune: Part Two 2024\nSecond 720p", "title": "Dune Part Two 720p", "url": "http://plain.example.org/dune2-720p.mp4"},
+ {"name": "Dune: Part Two (2024)\nSecond 1080p", "title": "Dune Part Two 1080p x265 · Hindi · 3.1 GB", "url": "http://plain.example.org/dune2-1080p-hindi.mkv"}
+]}
