@@ -1,6 +1,6 @@
 # pi-cinema — specification
 
-**Status:** draft v0.1, 2026-12-12. Nothing is built yet. The first milestone (M0) is a
+**Status:** draft v0.2, 2026-12-12 (v0.2: the agent repo is now hearth; §8 waits for its OpenClaw upgrade). Nothing is built yet. The first milestone (M0) is a
 manual hardware check, and parts of this spec stay provisional until it passes.
 
 ## 1. What this is
@@ -16,9 +16,12 @@ with Hebrew subtitles"* or *"skip back 30 seconds"* makes the Raspberry Pi:
 
 pi-cinema provides the **tools**. The agent, the Signal channel, approvals and sessions all
 belong to the existing project
-[`NavehBrenner/whatsapp-pi-agent`](https://github.com/NavehBrenner/whatsapp-pi-agent) (called
-**wpa** below). wpa runs OpenClaw on the same Pi with signal-cli as the channel. The only
-change pi-cinema needs there is config: one new agent and one MCP server entry (§8).
+[`NavehBrenner/hearth`](https://github.com/NavehBrenner/hearth) (formerly
+`whatsapp-pi-agent`; its internal names still use the `wpa` prefix). hearth runs OpenClaw
+on the same Pi with signal-cli as the channel. The only change pi-cinema needs there is
+config: one new agent and one MCP server entry (§8). hearth tracks that side as
+[NVB-110](https://linear.app/naveh-brenner/issue/NVB-110), with its own spec in
+[`docs/specs/cinema-agent.md`](https://github.com/NavehBrenner/hearth/blob/main/docs/specs/cinema-agent.md).
 
 ### Goals
 
@@ -44,8 +47,8 @@ change pi-cinema needs there is config: one new agent and one MCP server entry (
 
 | Item | Value | Notes |
 |---|---|---|
-| Host | Raspberry Pi 5, 8 GB, 64-bit Pi OS | The same Pi that runs wpa (OpenClaw gateway, signal-cli, Waydroid) |
-| Kernel | `kernel8.img` (4 KB pages) | Already required by wpa's Waydroid setup |
+| Host | Raspberry Pi 5, 8 GB, 64-bit Pi OS | The same Pi that runs hearth (OpenClaw gateway, signal-cli, Waydroid) |
+| Kernel | `kernel8.img` (4 KB pages) | Already required by hearth's Waydroid setup |
 | Projector | **Epson EB-FH52**, 1080p, lamp, 16 W built-in speaker | Built-in wireless LAN and Miracast. Whether it has a wired LAN port: **verify in M0** |
 | Video link | HDMI cable from the Pi to the projector's HDMI input | A spare cable is already attached to the projector. The HDMI Wi-Fi dongle on the second input is not used by pi-cinema |
 | Audio | HDMI audio to the projector's speaker | External speakers are out of scope for v1 |
@@ -57,7 +60,7 @@ which matches the projector, so stream ranking prefers ≤1080p and HEVC where i
 ## 3. Architecture
 
 ```
- family ── Signal ──▶ OpenClaw gateway (wpa)            uid openclaw, hardened unit
+ family ── Signal ──▶ OpenClaw gateway (hearth)            uid openclaw, hardened unit
                          │  agent "cinema"
                          │  tools.alsoAllow = cinema__*
                          ▼
@@ -73,24 +76,24 @@ which matches the projector, so stream ranking prefers ≤1080p and HEVC where i
 
 ### Why two processes
 
-- **The gateway unit cannot drive a display.** wpa's gateway runs with
-  `ProtectSystem=full` and no device access (see wpa CHANGELOG, NVB-99 to NVB-101), and an
+- **The gateway unit cannot drive a display.** hearth's gateway runs with
+  `ProtectSystem=full` and no device access (see hearth CHANGELOG, NVB-99 to NVB-101), and an
   MCP child inherits that. mpv needs `/dev/dri`, the audio devices and `/dev/cec0`.
-  Changing the gateway's hardening is not an option. The same rule is behind wpa's
+  Changing the gateway's hardening is not an option. The same rule is behind hearth's
   `systemd-run` fix in NVB-101.
 - **Playback has to outlive an agent turn.** An MCP server lives only as long as the
   gateway keeps it. The film must keep playing across idle timeouts, session resets and
   gateway restarts.
 - **Credentials stay out of the gateway.** Addon URLs often embed API keys (§6.4). Only
   `cinemad` reads them, so they never enter OpenClaw's config or auth store. This keeps the
-  spirit of wpa ADR 0013.
+  spirit of hearth ADR 0013.
 
 `cinema-mcp` holds no state and no secrets. It translates MCP tool calls into socket
 requests and formats the replies.
 
 ### The agent never handles an identifier
 
-This follows wpa ADR 0009. `streams()` returns **choice ids** such as `c3`, which are
+This follows hearth ADR 0009. `streams()` returns **choice ids** such as `c3`, which are
 short-lived handles `cinemad` keeps in memory, and never the stream URL. `play(choice_id)`
 resolves the handle inside `cinemad`. So the agent cannot be talked into playing an
 arbitrary URL, and it cannot leak a URL that embeds a key.
@@ -110,10 +113,10 @@ seek or power off.
 
 ## 4. Repository layout and conventions
 
-Same conventions as wpa, so the same habits and CI apply:
+Same conventions as hearth, so the same habits and CI apply:
 
 - **Python 3.11** (the Pi's version), **uv** with a committed `uv.lock`, CI runs `--locked`
-- **mypy strict** with wpa's extra flags, plus `pytest`. CI runs both on 3.11
+- **mypy strict** with hearth's extra flags, plus `pytest`. CI runs both on 3.11
 - `CHANGELOG.md` updated in every PR that changes behaviour, including findings from the
   hardware
 - `AGENTS.md` with the same rules: plan before change, `.local/` for machine-local
@@ -137,7 +140,7 @@ pi-cinema/
 │   └── mcp/                   cinema-mcp server
 ├── deploy/
 │   ├── install.sh             idempotent; creates user, dirs, units
-│   ├── cinema-mcp.sh          launcher (wpa's PYTHONPATH lesson, §8)
+│   ├── cinema-mcp.sh          launcher (hearth's PYTHONPATH lesson, §8)
 │   └── systemd/pi-cinema.service
 ├── config/example.config.toml
 ├── docs/
@@ -181,7 +184,7 @@ the addon list beyond each addon's display name.
 - If several streams rank close, `play` picks the top one and tells the user it did. The
   agent asks only when `streams` comes back empty or when search finds no clear match.
 
-### Approvals (configured in wpa, not here)
+### Approvals (configured in hearth, not here)
 
 `projector off` and `stop` are cheap to undo except for the lamp cooldown. Suggested
 OpenClaw setting: no approval for any `cinema__*` tool. Revisit if the family finds that
@@ -287,34 +290,35 @@ power and state, plus a CEC active-source announcement when playback starts.
   can turn the projector off but never on
 - HDMI Link (CEC) on, if the CEC backend is used
 
-## 8. Integration with wpa (OpenClaw)
+## 8. Integration with hearth (OpenClaw)
 
-Changes in **whatsapp-pi-agent**, as one PR there after M4:
+Changes in **hearth**, as one PR there after M4 **and after hearth upgrades OpenClaw** (NVB-109). The config below is written against `agents.entries`, which replaces the `agents.list` hearth uses today:
 
 1. **New agent `cinema`**: `tools.profile: "minimal"`, `tools.alsoAllow` = exactly the
    `cinema__*` tools, no `exec`, no file tools, no web search. Its own workspace and
-   `agentDir`, according to wpa's rules (ADR 0010/0012).
+   `agentDir`, according to hearth's rules (ADR 0010/0012).
 2. **MCP server entry `cinema`**: `command: /usr/local/bin/cinema-mcp`, no `env` secrets.
    The launcher sets the interpreter and path itself, because OpenClaw strips `PYTHONPATH`
-   from stdio servers (wpa `deploy/mcp-server.sh`).
+   from stdio servers (hearth `deploy/mcp-server.sh`).
 3. **Routing**: a dedicated Signal group ("Cinema") with family members on
    `groupAllowFrom`, bound to agent `cinema`. Optionally, the owner's DM can also reach it.
-   Session scope stays `per-sender`, as in wpa today.
+   Session scope stays `per-sender`, as in hearth today.
 4. **Socket access**: `cinema-mcp` runs as uid `openclaw`, so add `openclaw` to group
    `cinema` (socket mode `0660`). Check that the gateway unit's sandboxing doesn't hide
    `/run/pi-cinema` (the NVB-101 lesson: verify from inside the unit, not from a login shell).
 5. **Context clearing**: see §9.
 
-`cinemad` is started by systemd from this repo, not by wpa. If wpa is down, the film keeps
+`cinemad` is started by systemd from this repo, not by hearth. If hearth is down, the film keeps
 playing.
 
 ## 9. Sessions and context clearing
 
-OpenClaw handles session resets itself. wpa doesn't build anything for it.
+OpenClaw handles session resets itself. hearth doesn't build anything for it.
 
-- wpa's config sets no `session.reset`. On the pinned OpenClaw (`2026.7.1-2`) that means
+- hearth's config sets no `session.reset`. On the pinned OpenClaw (`2026.7.1-2`) that means
   the default **daily reset at 04:00**. Newer releases changed the default to `none`
-  (compaction only), so check this again whenever OpenClaw is upgraded.
+  (compaction only). hearth's upgrade spec (NVB-109) sets it explicitly, and also checks the
+  shipped code for a per-agent reset (Q3).
 - An **idle reset** exists (`mode: "idle"`, `idleMinutes`). It can be set globally, per
   chat type (`resetByType.direct/group/thread`) or per channel (`resetByChannel`).
 - The docs found so far show **no per-agent reset**. An idle rule for groups would also
@@ -358,7 +362,7 @@ Each milestone ends with something checked on the Pi itself and written in the C
 1. Connect the Pi to the projector's HDMI input. Play a local test file with
    `mpv --vo=gpu --hwdec=auto` from a console. Check picture, HDMI audio from the projector
    speaker, and 1080p mode.
-2. Check that this works alongside wpa's Waydroid. Does mpv get the display (DRM master)
+2. Check that this works alongside hearth's Waydroid. Does mpv get the display (DRM master)
    while Waydroid's compositor runs? → **Q1**.
 3. Join the projector to the home Wi-Fi, enable PJLink with a password, set standby to
    Communication On. Then, from the Pi with the projector in standby:
@@ -384,7 +388,7 @@ auto-off. Tests against a fake PJLink server. Check on hardware.
 **M4 — MCP server.** `cinema-mcp` with the §5 tools, launcher script, install script,
 systemd unit. Check with `openclaw mcp probe` from inside the gateway unit.
 
-**M5 — wpa integration.** The §8 PR in whatsapp-pi-agent. End-to-end test from Signal: "play
+**M5 — hearth integration.** The §8 PR in hearth (NVB-110). End-to-end test from Signal: "play
 <public-domain film>", then seek, Hebrew subtitles, stop, projector off.
 
 **M6 — Polish.** Resume points, "continue what we were watching", a replies style that
@@ -396,7 +400,7 @@ works for family members writing in Hebrew, stats in `status`.
 |---|---|---|
 | Q1 | Can mpv take the HDMI output (DRM/KMS) while Waydroid's Wayland compositor runs on the same Pi? If not: run mpv under a minimal compositor (cage), or have Waydroid run headless | M0 step 2 |
 | Q2 | Does the EB-FH52 keep Wi-Fi up in standby with Communication On, so PJLink can wake it? Does it have a wired LAN port as a fallback? | M0 step 3 |
-| Q3 | Can OpenClaw reset sessions per agent? If not: give `cinema` its own channel account, or accept a global group idle rule, or a timer calling the OpenClaw sessions CLI for that agent | Read the shipped `dist/` of the pinned version, as in wpa ADR 0012 |
+| Q3 | Can OpenClaw reset sessions per agent? If not: give `cinema` its own channel account, or accept a global group idle rule, or a timer calling the OpenClaw sessions CLI for that agent | Read the shipped `dist/` of the pinned version, as in hearth ADR 0012 |
 | Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
 | Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
-| Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in wpa can express either) | Family use |
+| Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in hearth can express either) | Family use |
