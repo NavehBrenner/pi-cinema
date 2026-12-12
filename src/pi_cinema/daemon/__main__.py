@@ -15,6 +15,7 @@ from pi_cinema.daemon.config import ConfigError, load_config
 from pi_cinema.daemon.server import AlreadyServing, Handler, RedactingFormatter, serve
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
+from pi_cinema.player.speaker import Speaker
 from pi_cinema.protocol import Response
 from pi_cinema.state import ChoiceTable
 
@@ -66,7 +67,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     mpv = Mpv(config.player, args.mpv_socket or args.socket.parent / "mpv.sock")
     choices = ChoiceTable()
     catalog = Catalog(config.catalog, choices, config.player.audio_langs)
-    player = Player(mpv, choices, config.player.subtitle_langs, catalog.subtitles)
+    speaker = Speaker(config.player.speaker, config.player.speaker_volume)
+    player = Player(mpv, choices, config.player.subtitle_langs, catalog.subtitles, speaker)
     handlers: dict[str, Handler] = {
         "ping": _ping,
         "search": catalog.search,

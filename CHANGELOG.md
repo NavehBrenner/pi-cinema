@@ -4,6 +4,12 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Bluetooth speaker on `play` (#25): `[player] speaker` (an already-paired address) and
+  `speaker_volume`. In parallel with opening the stream, `play` connects the speaker if it
+  isn't connected, waits for PipeWire to make it the output, and fixes a sink at volume 0
+  or muted (found on the Pi: the JBL reconnected at 0). The message says where the sound
+  is: "sound on the speaker", or "sound on the projector: the speaker isn't on". It never
+  pairs.
 - cinemad survives a reboot (#11, first slice): `deploy/systemd/pi-cinema.service`, a
   systemd user service for the desktop user, running from `/opt/pi-cinema` with
   `NoNewPrivileges=yes`; install notes in `deploy/README.md`. cinemad now stops mpv on

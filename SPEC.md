@@ -63,8 +63,11 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
   the film. The cinema display must run no panel or notification source: a kiosk-style
   session. The agent is never expected to close dialogs.
 - **Audio.** Audio goes through the desktop session's PipeWire. The speaker is paired once
-  by the owner (it needs a button press on the speaker anyway). cinemad only connects an
-  already-paired, trusted speaker named in config, and falls back to HDMI. **No agent
+  by the owner (it needs a button press on the speaker anyway). On `play`, in parallel with
+  opening the stream, cinemad connects the speaker named in config if it isn't already
+  (it also reconnects by itself when switched on), waits for PipeWire to switch to it, and
+  unmutes it or sets `speaker_volume` when its sink is at 0 (the JBL came back at 0). The
+  `play` message says where the sound is; a speaker that's off means HDMI. **No agent
   tool pairs devices**, so a chat message can't bond something nearby to the Pi.
 - **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
   The right value depends on the release and the subtitle file (+1200 ms on the first film),
@@ -427,6 +430,8 @@ subtitle_langs = ["he", "en"]
 audio_langs    = ["en", "he"]
 hwdec          = "auto"          # M0 confirms
 fullscreen     = true
+speaker        = "28:FA:19:A6:D1:09"  # optional: an already-paired Bluetooth speaker
+speaker_volume = 0.55            # set when its sink comes back at 0 (§2.1)
 
 [projector]
 backend        = "pjlink"        # pjlink | cec | null
