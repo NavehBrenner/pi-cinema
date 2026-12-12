@@ -26,8 +26,9 @@ Every PR that changes behaviour adds a line here, including findings from the ha
     12 s). The Pi uses 90 s: the owner's addon takes about a minute on a title's first
     request and 15–25 s once warm. Subtitle addons get their own 10 s bound, so `play`
     stays well under cinema-mcp's 120 s.
-  - `play` re-applies fullscreen once the video is up. labwc ignored `--fs` on the window
-    mpv opens out of `--idle` (it was 1916×820, off-centre).
+  - `play` re-applies fullscreen once mpv's window exists (`vo-configured`). labwc ignored
+    `--fs` on the window mpv opens out of `--idle` (it was 1916×820, off-centre). Toggling
+    as soon as `duration` was known was too early; verified on the Pi after the change.
   - cinemad takes `--mpv-socket`. mpv's IPC socket can run programs, so it must not sit in
     the control socket's group-shared directory (SPEC §3).
   - mpv's `sub-delay` sign confirmed: positive = later. The first film needed +1200 ms.

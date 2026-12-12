@@ -26,6 +26,7 @@ IDLE: dict[str, object] = {
     "media-title": None,
     "sid": False,
     "aid": False,
+    "vo-configured": False,
 }
 
 
@@ -83,7 +84,13 @@ class Fake:
             self.tracks = [dict(t) for t in EMBEDDED]
             title = self.props["force-media-title"] or str(args[0]).rsplit("/", 1)[-1]
             self.props.update(
-                {"idle-active": False, "duration": DURATION, "time-pos": 0.0, "media-title": title}
+                {
+                    "idle-active": False,
+                    "duration": DURATION,
+                    "time-pos": 0.0,
+                    "media-title": title,
+                    "vo-configured": True,
+                }
             )
             self.props.update(sid=self.pick("sub"), aid=self.pick("audio"))
             return "success", None

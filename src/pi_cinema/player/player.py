@@ -92,7 +92,10 @@ class Player:
             await asyncio.sleep(LOAD_POLL_S)
         if await self._mpv.get("fullscreen") is True:
             # ponytail: labwc ignores --fs on the window mpv opens out of --idle, so it's
-            # re-applied once the video is up. A labwc windowRule would do it without code.
+            # re-applied once the window exists (vo-configured; `duration` comes earlier and
+            # is too soon, found on the Pi). A labwc windowRule would do it without code.
+            while await self._mpv.get("vo-configured") is not True and loop.time() < deadline:
+                await asyncio.sleep(LOAD_POLL_S)
             await self._mpv.command("set_property", "fullscreen", False)
             await self._mpv.command("set_property", "fullscreen", True)
 
