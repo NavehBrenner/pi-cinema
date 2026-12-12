@@ -7,7 +7,8 @@ playing" raise Refused, which the server turns into ``ok: false``. No op takes a
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TypeVar
 
 from pi_cinema.player.mpv import LANG_ALIASES, Mpv
@@ -20,7 +21,7 @@ from pi_cinema.protocol import (
     Response,
     clean,
 )
-from pi_cinema.state import ChoiceTable
+from pi_cinema.state import Choice, ChoiceTable
 
 T = TypeVar("T")
 
@@ -44,10 +45,25 @@ def _number(value: object) -> float | None:
     return None
 
 
+FindSubtitles = Callable[[Choice], Awaitable[list[tuple[str, str]]]]
+
+# How long play waits for mpv to open a stream before answering "still loading".
+LOAD_TIMEOUT_S = 30.0
+LOAD_POLL_S = 0.25
+
+
 class Player:
-    def __init__(self, mpv: Mpv, choices: ChoiceTable) -> None:
+    def __init__(
+        self,
+        mpv: Mpv,
+        choices: ChoiceTable,
+        subtitle_langs: Sequence[str],
+        find_subtitles: FindSubtitles,
+    ) -> None:
         self._mpv = mpv
         self._choices = choices
+        self._subtitle_langs = subtitle_langs
+        self._find_subtitles = find_subtitles
 
     async def play(self, args: Mapping[str, object]) -> Response:
         # ponytail: `resume` is accepted and ignored until resume points land (M6, #14);
@@ -56,13 +72,44 @@ class Player:
         choice = self._choices.get(_arg(args, "choice_id", str))
         if choice is None:
             raise Refused("that choice has expired or doesn't exist; ask for streams again")
+        subtitles = asyncio.ensure_future(self._find_subtitles(choice))
         await self._mpv.command("set_property", "force-media-title", choice.title)
         await self._mpv.command("loadfile", choice.url, "replace")
-        return Response(
-            True,
-            f"playing {choice.title} ({choice.label}, from {choice.addon})",
-            {"title": choice.title, "label": choice.label, "addon": choice.addon},
-        )
+        playing = f"playing {choice.title} ({choice.label}, from {choice.addon})"
+        data: JSONObject = {"title": choice.title, "label": choice.label, "addon": choice.addon}
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + LOAD_TIMEOUT_S
+        while _number(await self._mpv.get("duration")) is None:
+            if await self._mpv.get("idle-active") is not False:
+                subtitles.cancel()
+                raise Refused("that stream wouldn't open; try another choice")
+            if loop.time() > deadline:
+                # ponytail: subtitles aren't applied to a stream that opens this late; the
+                # agent can still set them with `subtitles`.
+                subtitles.cancel()
+                return Response(True, f"{playing}; still loading", data)
+            await asyncio.sleep(LOAD_POLL_S)
+
+        # SPEC §5: the first preferred language that exists wins. An addon subtitle matched
+        # to the release beats an embedded track in the same language.
+        found = await subtitles
+        embedded = await self._tracks("sub")
+        for lang in self._subtitle_langs:
+            names = {lang, *LANG_ALIASES.get(lang, ())}
+            url = next((u for code, u in found if code in names), None)
+            if url is not None:
+                await self._mpv.command("sub-add", url, "select", f"{lang} (addon)", lang)
+                data["subtitle"] = {"lang": lang, "external": True}
+                return Response(True, f"{playing}, {lang} subtitles", data)
+            track = next((t for t in embedded if str(t.get("lang", "")).lower() in names), None)
+            if track is not None:
+                await self._mpv.command("set_property", "sid", track.get("id"))
+                data["subtitle"] = self._describe(track)
+                return Response(True, f"{playing}, {lang} subtitles", data)
+        await self._mpv.command("set_property", "sid", "no")
+        data["subtitle"] = None
+        return Response(True, f"{playing}, no subtitles in {', '.join(self._subtitle_langs)}", data)
 
     async def _require_media(self) -> float:
         duration = _number(await self._mpv.get("duration"))

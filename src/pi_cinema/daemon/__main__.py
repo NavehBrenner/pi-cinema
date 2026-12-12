@@ -45,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mpv = Mpv(config.player, args.socket.parent / "mpv.sock")
     choices = ChoiceTable()
     catalog = Catalog(config.catalog, choices, config.player.audio_langs)
-    player = Player(mpv, choices)
+    player = Player(mpv, choices, config.player.subtitle_langs, catalog.subtitles)
     handlers: dict[str, Handler] = {
         "ping": _ping,
         "search": catalog.search,

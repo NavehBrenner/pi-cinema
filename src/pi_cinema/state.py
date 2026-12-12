@@ -19,6 +19,11 @@ class Choice:
     title: str
     label: str
     addon: str
+    # Where to ask subtitle addons: Stremio type and id (``tt1``/``tt1:2:3``), plus the
+    # release's ``videoHash=…&videoSize=…&filename=…`` extra so they can match it.
+    kind: str = "movie"
+    item_id: str = ""
+    extra: str = ""
 
 
 class ChoiceTable:

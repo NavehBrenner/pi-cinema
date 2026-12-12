@@ -90,9 +90,11 @@ class Addon:
             raise AddonError(f"{self.host}: manifest is not an object")
         return data
 
-    async def resource(self, resource: str, kind: str, item_id: str) -> dict[str, object] | None:
-        """GET ``{base}/{resource}/{kind}/{item_id}.json``, or None if the manifest's
-        ``resources``/``types``/``idPrefixes`` don't cover it (SPEC §6.1)."""
+    async def resource(
+        self, resource: str, kind: str, item_id: str, extra: str = ""
+    ) -> dict[str, object] | None:
+        """GET ``{base}/{resource}/{kind}/{item_id}[/{extra}].json``, or None if the
+        manifest's ``resources``/``types``/``idPrefixes`` don't cover it (SPEC §6.1)."""
         manifest = await self.manifest()
         types, prefixes = _strs(manifest.get("types")) or [], _strs(manifest.get("idPrefixes"))
         for entry in as_list(manifest.get("resources")):
@@ -106,7 +108,7 @@ class Addon:
             return None
         if kind not in types or (prefixes is not None and not item_id.startswith(tuple(prefixes))):
             return None
-        return await self.get([resource, kind, item_id])
+        return await self.get([resource, kind, item_id, *([extra] if extra else [])])
 
     async def get(self, path: Sequence[str]) -> dict[str, object]:
         """GET ``{base}/{path…}.json``. Callers validate every segment first."""

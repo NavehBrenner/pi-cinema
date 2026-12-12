@@ -4,6 +4,11 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Addon subtitles on `play` (#5): subtitle addons are asked for the release (by
+  `videoHash`/`videoSize`/`filename` when the stream gives them), in parallel with mpv
+  opening the stream. The first preferred language wins: an addon subtitle beats an
+  embedded track in the same language, and with neither the subtitles are turned off.
+  `play` now waits for the stream to open (up to 30 s), and refuses if it won't open.
 - Stream ranking (#6): `streams` now ranks ≤1080p before 2160p, HEVC before H.264, films
   of 1–15 GB first, then addon order. Each stream reports `quality` (e.g. `1080p HEVC`) and
   `size_gb`, parsed from labels and `behaviorHints`. Episodes skip the size preference
