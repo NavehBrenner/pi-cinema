@@ -1,0 +1,50 @@
+"""``cinemad``: the long-lived service that owns playback (ADR 0001)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from pi_cinema.daemon.config import ConfigError, load_config
+from pi_cinema.daemon.server import Handler, RedactingFormatter, serve
+from pi_cinema.protocol import Response
+
+log = logging.getLogger("cinemad")
+
+
+async def _ping(_args: dict[str, object]) -> Response:
+    return Response(True, "cinemad is running")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="cinemad")
+    parser.add_argument("--config-dir", type=Path, default=Path("/etc/pi-cinema"))
+    parser.add_argument("--socket", type=Path, default=Path("/run/pi-cinema/control.sock"))
+    parser.add_argument(
+        "--socket-group", default="cinema", help="group owning the socket; '' to leave it"
+    )
+    args = parser.parse_args(argv)
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(RedactingFormatter("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+
+    try:
+        load_config(args.config_dir)
+    except ConfigError as e:
+        log.error("refusing to start: %s", e)
+        return 2
+    handlers: dict[str, Handler] = {"ping": _ping}
+    with asyncio.Runner() as runner:
+        server = runner.run(serve(args.socket, handlers, group=args.socket_group or None))
+        log.info("listening on %s", args.socket)
+        runner.run(server.serve_forever())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
