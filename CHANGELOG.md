@@ -13,6 +13,20 @@ Every PR that changes behaviour adds a line here, including findings from the ha
   rejected before anything is sent. Client half in `protocol.call`. Still to confirm on
   the Pi: the sign of mpv's `sub-delay` (the `subtitles` description assumes positive
   means later) and OpenClaw's own tool-call timeout.
+- First run on the Pi (2026-12-12), with cinema-mcp over stdio: search → streams → play →
+  seek → subtitles all work. Findings:
+  - `streams` now waits up to `stream_timeout_s` for all addons together (it was a fixed
+    12 s). The Pi uses 90 s: the owner's addon takes about a minute on a title's first
+    request and 15–25 s once warm. Subtitle addons get their own 10 s bound, so `play`
+    stays well under cinema-mcp's 120 s.
+  - `play` re-applies fullscreen once the video is up. labwc ignored `--fs` on the window
+    mpv opens out of `--idle` (it was 1916×820, off-centre).
+  - cinemad takes `--mpv-socket`. mpv's IPC socket can run programs, so it must not sit in
+    the control socket's group-shared directory (SPEC §3).
+  - mpv's `sub-delay` sign confirmed: positive = later. The first film needed +1200 ms.
+  - Audio over a Bluetooth speaker (JBL Clip 4, paired by hand) works through the desktop's
+    PipeWire. The panel's Bluetooth applet showed a "Connection successful" dialog over
+    the film (SPEC §2.1).
 - qualety's `python/no-unnecessary-def` is off for now (it can't see `[project.scripts]`
   entry points, qualety#152). #23 turns it back on.
 - Addon subtitles on `play` (#5): subtitle addons are asked for the release (by

@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)
 MAX_SEARCH_RESULTS = 8
 MAX_QUERY_CHARS = 100
 MAX_EPISODES = 100
-# Per-addon timeout is config (stream_timeout_s); this bounds the whole streams call.
-STREAMS_TIMEOUT_S = 12.0
+# `streams` waits up to stream_timeout_s (config) for all addons together. Subtitles get
+# their own short bound, because `play` waits on them and the agent waits on `play`.
+SUBTITLES_TIMEOUT_S = 10.0
 KINDS = ("movie", "series")
 _TITLE_ID = re.compile(r"tt\d{1,10}")
 _YEAR = re.compile(r"\d{4}")
@@ -164,7 +165,7 @@ class Catalog:
 
         tasks = [asyncio.create_task(a.resource("stream", kind, item_id)) for a in self._addons]
         meta_task = asyncio.create_task(self._meta.resource("meta", kind, title_id))
-        await asyncio.wait([*tasks, meta_task], timeout=STREAMS_TIMEOUT_S)
+        await asyncio.wait([*tasks, meta_task], timeout=self._timeout_s)
         film_name = title_id
         if meta_task.done() and not meta_task.exception() and (found_meta := meta_task.result()):
             meta = found_meta.get("meta")
@@ -240,7 +241,7 @@ class Catalog:
         ]
         if not tasks:
             return []
-        await asyncio.wait(tasks, timeout=self._timeout_s)
+        await asyncio.wait(tasks, timeout=SUBTITLES_TIMEOUT_S)
         found: list[tuple[str, str]] = []
         for addon, task in zip(self._addons, tasks, strict=True):
             if not task.done():

@@ -173,9 +173,8 @@ chosen track; for `delay`, `delay_ms`.
 > earlier. The value is the total offset, so to fix "subtitles are 2 seconds early" use
 > `delay_ms: 2000`, and to undo it use `0`.
 
-> ⚠️ **Check the sign of `sub-delay` on the Pi.** mpv's `sub-delay` positive value *delays*
-> subtitles. The description above assumes that. Confirm on real mpv before shipping the
-> description.
+> ✅ **Sign checked on the Pi (2026-12-12):** positive `delay_ms` shows subtitles later. The
+> first film needed +1200 ms with an addon subtitle.
 
 ### 4.6 Server instructions
 
@@ -203,12 +202,12 @@ show the socket path, but never a URL (and there are none here to show).
 ## 6. Timeouts
 
 - **One client-side read timeout: 120 s.** It has to cover `play` today (≤ ~40 s) and after
-  #9 (+60 s projector warm-up). Everything else answers in ≤ 12 s (`streams`).
-- ⚠️ **Open: OpenClaw's own MCP tool-call timeout.** If the gateway gives up sooner, `play`
-  will show as failed while the film actually starts. Find the value in the pinned OpenClaw's
-  shipped `dist/`, the same way as hearth ADR 0012 / Q3. If it's under ~90 s, the fix
-  belongs in cinemad: `play` answers once the stream is open and does the projector part
-  first. Not in this cut.
+  #9 (+60 s projector warm-up). `streams` answers within `stream_timeout_s` (90 s on the
+  Pi, SPEC §6.2), which is under 120 s.
+- ✅ **OpenClaw's MCP request timeout** on 2026.12.10 defaults to 60 s
+  (`DEFAULT_REQUEST_TIMEOUT_MS`, found by hearth). It's settable per server, so hearth sets
+  `mcp.servers.cinema.requestTimeoutMs: 150000`. That keeps the order streams 90 s <
+  cinema-mcp 120 s < gateway 150 s, so the innermost layer always answers first.
 
 ## 7. Code layout
 

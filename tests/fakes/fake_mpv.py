@@ -43,6 +43,8 @@ class Fake:
             "volume": 100.0,
             "sub-delay": 0.0,
             "force-media-title": "",
+            "fullscreen": "--fs" in argv,
+            "fullscreen-sets": 0,  # fake-only: how often fullscreen was set (labwc fix)
         }
         self.tracks: list[dict[str, object]] = []
 
@@ -71,6 +73,8 @@ class Fake:
             key, value = str(args[0]), args[1]
             if key in ("sid", "aid") and value == "no":
                 value = False
+            if key == "fullscreen":
+                self.props["fullscreen-sets"] = int(str(self.props["fullscreen-sets"])) + 1
             self.props[key] = value
             return "success", None
         if name == "loadfile" and "unopenable" in str(args[0]):

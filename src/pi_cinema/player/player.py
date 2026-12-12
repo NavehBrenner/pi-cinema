@@ -90,6 +90,11 @@ class Player:
                 subtitles.cancel()
                 return Response(True, f"{playing}; still loading", data)
             await asyncio.sleep(LOAD_POLL_S)
+        if await self._mpv.get("fullscreen") is True:
+            # ponytail: labwc ignores --fs on the window mpv opens out of --idle, so it's
+            # re-applied once the video is up. A labwc windowRule would do it without code.
+            await self._mpv.command("set_property", "fullscreen", False)
+            await self._mpv.command("set_property", "fullscreen", True)
 
         # SPEC §5: the first preferred language that exists wins. An addon subtitle matched
         # to the release beats an embedded track in the same language.
