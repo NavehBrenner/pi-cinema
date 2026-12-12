@@ -1,0 +1,402 @@
+# pi-cinema — specification
+
+**Status:** draft v0.1, 2026-12-12. Nothing is built yet. The first milestone (M0) is a
+manual hardware check, and parts of this spec stay provisional until it passes.
+
+## 1. What this is
+
+A streaming tool for a family agent. A message on Signal such as *"play Dune Part Two
+with Hebrew subtitles"* or *"skip back 30 seconds"* makes the Raspberry Pi:
+
+1. switch on the projector and set it to the Pi's input,
+2. find the title through Stremio addons,
+3. play it full screen with mpv,
+4. load subtitles, and
+5. accept commands while it plays: pause, seek, subtitles, volume, stop and power off.
+
+pi-cinema provides the **tools**. The agent, the Signal channel, approvals and sessions all
+belong to the existing project
+[`NavehBrenner/whatsapp-pi-agent`](https://github.com/NavehBrenner/whatsapp-pi-agent) (called
+**wpa** below). wpa runs OpenClaw on the same Pi with signal-cli as the channel. The only
+change pi-cinema needs there is config: one new agent and one MCP server entry (§8).
+
+### Goals
+
+- The family can start and control a film from Signal without touching a remote.
+- The agent gets a **small, fixed set of verbs**. It never gets a shell, arbitrary URLs or
+  raw stream identifiers.
+- The projector is turned off safely. pi-cinema never cuts its power, because the
+  EB-FH52 has a lamp that needs its cooldown.
+- It still works when the agent misbehaves. Every tool validates its inputs, and the
+  player keeps running if the agent session ends.
+
+### Non-goals (v1)
+
+- Torrent playback. Only streams with a direct HTTP(S) `url` are played, and torrent-only
+  results are dropped. Torrent support could come later as a separate engine (§12).
+- Running Nuvio itself, Kodi, or any on-screen interface beyond mpv's own OSD.
+- Bundling, naming or recommending specific stream addons. The owner configures the addon
+  URLs, and the repo ships none (§6.4).
+- DRM services (Netflix and similar).
+- More than one screen, or more than one film playing at a time.
+
+## 2. Hardware and environment
+
+| Item | Value | Notes |
+|---|---|---|
+| Host | Raspberry Pi 5, 8 GB, 64-bit Pi OS | The same Pi that runs wpa (OpenClaw gateway, signal-cli, Waydroid) |
+| Kernel | `kernel8.img` (4 KB pages) | Already required by wpa's Waydroid setup |
+| Projector | **Epson EB-FH52**, 1080p, lamp, 16 W built-in speaker | Built-in wireless LAN and Miracast. Whether it has a wired LAN port: **verify in M0** |
+| Video link | HDMI cable from the Pi to the projector's HDMI input | A spare cable is already attached to the projector. The HDMI Wi-Fi dongle on the second input is not used by pi-cinema |
+| Audio | HDMI audio to the projector's speaker | External speakers are out of scope for v1 |
+| Control link | Projector on home Wi-Fi (PJLink), and/or HDMI-CEC (Epson calls it *HDMI Link*) | Chosen in M0 (§7) |
+
+The Pi 5 decodes HEVC in hardware and H.264 in software. Software H.264 is fine at 1080p,
+which matches the projector, so stream ranking prefers ≤1080p and HEVC where it can (§6.3).
+
+## 3. Architecture
+
+```
+ family ── Signal ──▶ OpenClaw gateway (wpa)            uid openclaw, hardened unit
+                         │  agent "cinema"
+                         │  tools.alsoAllow = cinema__*
+                         ▼
+                   cinema-mcp (stdio MCP server)        spawned by the gateway; thin
+                         │  JSON over unix socket
+                         ▼  /run/pi-cinema/control.sock
+                   cinemad (systemd service)            uid cinema; groups video, render, audio
+                    ├─ catalog: Stremio addon client    HTTPS to configured addons
+                    ├─ player: owns one mpv process     mpv --idle --input-ipc-server
+                    ├─ projector: PJLink | CEC backend  TCP 4352 / /dev/cec0
+                    └─ state: choices, resume points    /var/lib/pi-cinema
+```
+
+### Why two processes
+
+- **The gateway unit cannot drive a display.** wpa's gateway runs with
+  `ProtectSystem=full` and no device access (see wpa CHANGELOG, NVB-99 to NVB-101), and an
+  MCP child inherits that. mpv needs `/dev/dri`, the audio devices and `/dev/cec0`.
+  Changing the gateway's hardening is not an option. The same rule is behind wpa's
+  `systemd-run` fix in NVB-101.
+- **Playback has to outlive an agent turn.** An MCP server lives only as long as the
+  gateway keeps it. The film must keep playing across idle timeouts, session resets and
+  gateway restarts.
+- **Credentials stay out of the gateway.** Addon URLs often embed API keys (§6.4). Only
+  `cinemad` reads them, so they never enter OpenClaw's config or auth store. This keeps the
+  spirit of wpa ADR 0013.
+
+`cinema-mcp` holds no state and no secrets. It translates MCP tool calls into socket
+requests and formats the replies.
+
+### The agent never handles an identifier
+
+This follows wpa ADR 0009. `streams()` returns **choice ids** such as `c3`, which are
+short-lived handles `cinemad` keeps in memory, and never the stream URL. `play(choice_id)`
+resolves the handle inside `cinemad`. So the agent cannot be talked into playing an
+arbitrary URL, and it cannot leak a URL that embeds a key.
+
+### Untrusted input
+
+Addon responses (titles, descriptions, stream labels) are third-party text, and they reach
+the model. A stream title could carry a prompt injection. `cinemad`:
+
+- returns only the fields listed in §5, each truncated (titles to 120 characters, labels
+  to 80),
+- strips control characters and anything that looks like markup,
+- never returns raw `description` fields.
+
+The agent's tool set is the main defence. Even an injected agent can only play, pause,
+seek or power off.
+
+## 4. Repository layout and conventions
+
+Same conventions as wpa, so the same habits and CI apply:
+
+- **Python 3.11** (the Pi's version), **uv** with a committed `uv.lock`, CI runs `--locked`
+- **mypy strict** with wpa's extra flags, plus `pytest`. CI runs both on 3.11
+- `CHANGELOG.md` updated in every PR that changes behaviour, including findings from the
+  hardware
+- `AGENTS.md` with the same rules: plan before change, `.local/` for machine-local
+  coordinates, no secrets in the repo
+- `.gitattributes` with `eol=lf`. The canonical checkout lives on WSL
+
+```
+pi-cinema/
+├── SPEC.md                    this file
+├── README.md
+├── AGENTS.md
+├── CHANGELOG.md
+├── pyproject.toml / uv.lock / .python-version
+├── src/pi_cinema/
+│   ├── daemon/                cinemad: socket server, wiring
+│   ├── catalog/               Stremio addon client, ranking, sanitising
+│   ├── player/                mpv process + JSON IPC client
+│   ├── projector/             backend protocol + pjlink.py, cec.py, null.py
+│   ├── state.py               resume points, choice table
+│   ├── protocol.py            socket request/response types (shared)
+│   └── mcp/                   cinema-mcp server
+├── deploy/
+│   ├── install.sh             idempotent; creates user, dirs, units
+│   ├── cinema-mcp.sh          launcher (wpa's PYTHONPATH lesson, §8)
+│   └── systemd/pi-cinema.service
+├── config/example.config.toml
+├── docs/
+│   ├── OPEN-QUESTIONS.md
+│   ├── decisions/             ADRs, starting with 0001 (two-process split)
+│   └── runbooks/01-hardware-check.md   (M0)
+└── tests/
+    ├── fixtures/addons/       recorded addon JSON. CI never calls a live addon
+    └── fakes/                 fake mpv IPC server, fake PJLink server
+```
+
+## 5. Agent tools (MCP surface)
+
+The server is named `cinema`, so OpenClaw exposes the tools as `cinema__<name>`. Every
+tool returns a short JSON object with an `ok` flag, plus a `message` the agent can relay
+almost word for word. Errors are values, not exceptions.
+
+| Tool | Arguments | Returns / effect |
+|---|---|---|
+| `search` | `query: str`, `kind: "movie" \| "series" = "movie"` | Up to 8 `{title_id, name, year, kind}`. `title_id` is the IMDb id from Cinemeta |
+| `episodes` | `title_id`, `season: int` | `{episode, name}` list for that season |
+| `streams` | `title_id`, `season?`, `episode?` | Up to 6 ranked `{choice_id, label, quality, size_gb?, addon}`. Direct-HTTP streams only |
+| `play` | `choice_id`, `resume: bool = true` | Turns the projector on if needed, switches input, waits for warm-up, starts mpv full screen, applies the default subtitle preference. Resumes from the saved position if one exists |
+| `status` | — | `{state: idle\|loading\|playing\|paused, title?, position_s?, duration_s?, subtitle?, audio?, volume?, projector: off\|warming\|on\|cooling\|unknown}` |
+| `pause` / `resume` | — | Toggle playback |
+| `seek` | `seconds: int`, `mode: "relative" \| "absolute" = "relative"` | Clamped to `[0, duration]`. Returns the new position |
+| `subtitles` | `action: "list" \| "set" \| "off" \| "delay"`, `lang?`, `track_id?`, `delay_ms?` | `list` merges embedded tracks with addon subtitles (from subtitle addons). `set` picks one by language or id. `delay` adjusts sync (±10 000 ms) |
+| `audio_track` | `action: "list" \| "set"`, `track_id?` | For multi-language releases |
+| `volume` | `level: int` (0–100) | mpv volume. Projector volume stays where it is |
+| `stop` | — | Stops playback and saves the resume point. Starts the auto-off timer (§7.3) |
+| `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `off` stops playback first |
+
+The tools **cannot** open a URL, a path, a shell, or change config, and they cannot see
+the addon list beyond each addon's display name.
+
+### Defaults the agent does not have to ask about
+
+- Subtitle preference: `["he", "en"]` (config). `play` applies the first language that is
+  available. It prefers addon subtitles matched to the release, and falls back to embedded
+  tracks.
+- If several streams rank close, `play` picks the top one and tells the user it did. The
+  agent asks only when `streams` comes back empty or when search finds no clear match.
+
+### Approvals (configured in wpa, not here)
+
+`projector off` and `stop` are cheap to undo except for the lamp cooldown. Suggested
+OpenClaw setting: no approval for any `cinema__*` tool. Revisit if the family finds that
+anyone in the group can switch off someone else's film too easily.
+
+## 6. Catalog: the Stremio addon client
+
+### 6.1 Protocol
+
+Stremio addons are plain HTTPS + JSON. The client implements only these routes:
+
+```
+GET {base}/manifest.json
+GET {base}/catalog/{type}/{catalogId}/search={query}.json      (Cinemeta, for search)
+GET {base}/meta/{type}/{id}.json                                (episode lists)
+GET {base}/stream/{type}/{id}.json          id = tt123 | tt123:1:2 (series)
+GET {base}/subtitles/{type}/{id}.json
+```
+
+At startup the daemon reads each addon's manifest and routes requests only to addons
+whose `resources` and `types` cover the request.
+
+### 6.2 Requests
+
+- Query stream addons in parallel. Timeout per addon: 8 s. The overall `streams` call
+  gives up after 12 s and returns whatever arrived.
+- Cache each response for 10 minutes (in memory), so asking again doesn't refetch.
+- One slow or failing addon never fails the call. It is dropped and named in the reply.
+
+### 6.3 Filtering and ranking
+
+1. Drop streams that have no `url`, or an `infoHash` only (torrent).
+2. Parse quality from `name`/`title`/`behaviorHints` (2160p/1080p/720p/480p), and codec
+   (HEVC/x265/H.264) and size where they're present.
+3. Rank by: ≤1080p before 2160p (the projector is 1080p, and 4K wastes bandwidth and CPU),
+   then HEVC over H.264 at the same resolution, then a reasonable size (1–15 GB for a film),
+   then addon order in config.
+4. Return the top 6 with choice ids. The choice table keeps them for 30 minutes.
+
+The ranking is a pure function with fixture tests. It's the part most likely to need
+tuning.
+
+### 6.4 Addon config is a secret
+
+Addon URLs are configured as a list. Many embed tokens such as debrid keys, so the whole
+list counts as a credential:
+
+- It lives in `/etc/pi-cinema/addons.toml`, root-owned, `0640`, group `cinema`. It's
+  never in the repo and never in OpenClaw's config.
+- Logs redact everything after the host name.
+- The tools show only each addon's `manifest.name`.
+
+The repo's example config contains **only Cinemeta** (metadata) and placeholders.
+
+## 7. Projector control
+
+### 7.1 Backends
+
+A small interface, with one backend chosen in config:
+
+```python
+class Projector(Protocol):
+    async def power(self, on: bool) -> None: ...
+    async def state(self) -> Literal["off", "warming", "on", "cooling", "unknown"]: ...
+    async def select_input(self, name: str) -> None: ...   # no-op where unsupported
+```
+
+| Backend | How | State readable? | Input select? |
+|---|---|---|---|
+| `pjlink` (preferred) | TCP 4352: `%1POWR 1/0/?`, `%1INPT 3x`, optional password (MD5 digest) | Yes: 0 off, 1 on, 2 cooling, 3 warm-up | Yes |
+| `cec` | `cec-ctl -d /dev/cec0`: `--image-view-on`, `--standby`, `--active-source` | Partly (`--give-device-power-status`) | Yes, the Pi announces itself as the active source |
+| `null` | Does nothing, reports `unknown` | No | No |
+
+Both real backends are implemented. M0 picks the default. If both work, use PJLink for
+power and state, plus a CEC active-source announcement when playback starts.
+
+### 7.2 Power-on sequence (`play`, or `projector on`)
+
+1. Read the state. If `cooling`, wait for `off` and tell the user ("projector is cooling
+   down, about a minute").
+2. Send power on. Poll every 2 s until `on`, timeout 60 s.
+3. Switch the input to the Pi's HDMI port.
+4. Wait until the Pi's HDMI connector reports `connected`
+   (`/sys/class/drm/card*-HDMI-A-*/status`). Then start mpv. Starting mpv before the link is
+   up can lose the mode or the audio device.
+
+### 7.3 Power-off and auto-off
+
+- `projector off` stops playback, saves the resume point and sends power off. **pi-cinema
+  never cuts mains power, and the docs never suggest a smart plug.**
+- Auto-off: 15 minutes (config) after `stop`, or after playback ends, with nothing new
+  playing. Cancelled by any `play`.
+- Auto-off never fires while something is playing or paused. A paused film is left alone
+  for up to 2 hours (config), then stopped (resume point saved) and the projector is turned
+  off.
+
+### 7.4 Projector settings this depends on (verified in M0)
+
+- Network: projector joined to the home Wi-Fi (infrastructure mode, not its built-in
+  access point), with a fixed address (DHCP reservation)
+- PJLink enabled, with a password set (stored in `/etc/pi-cinema/projector.toml`)
+- Standby mode **Communication On**, so the network stays up in standby. Without it, PJLink
+  can turn the projector off but never on
+- HDMI Link (CEC) on, if the CEC backend is used
+
+## 8. Integration with wpa (OpenClaw)
+
+Changes in **whatsapp-pi-agent**, as one PR there after M4:
+
+1. **New agent `cinema`**: `tools.profile: "minimal"`, `tools.alsoAllow` = exactly the
+   `cinema__*` tools, no `exec`, no file tools, no web search. Its own workspace and
+   `agentDir`, according to wpa's rules (ADR 0010/0012).
+2. **MCP server entry `cinema`**: `command: /usr/local/bin/cinema-mcp`, no `env` secrets.
+   The launcher sets the interpreter and path itself, because OpenClaw strips `PYTHONPATH`
+   from stdio servers (wpa `deploy/mcp-server.sh`).
+3. **Routing**: a dedicated Signal group ("Cinema") with family members on
+   `groupAllowFrom`, bound to agent `cinema`. Optionally, the owner's DM can also reach it.
+   Session scope stays `per-sender`, as in wpa today.
+4. **Socket access**: `cinema-mcp` runs as uid `openclaw`, so add `openclaw` to group
+   `cinema` (socket mode `0660`). Check that the gateway unit's sandboxing doesn't hide
+   `/run/pi-cinema` (the NVB-101 lesson: verify from inside the unit, not from a login shell).
+5. **Context clearing**: see §9.
+
+`cinemad` is started by systemd from this repo, not by wpa. If wpa is down, the film keeps
+playing.
+
+## 9. Sessions and context clearing
+
+OpenClaw handles session resets itself. wpa doesn't build anything for it.
+
+- wpa's config sets no `session.reset`. On the pinned OpenClaw (`2026.7.1-2`) that means
+  the default **daily reset at 04:00**. Newer releases changed the default to `none`
+  (compaction only), so check this again whenever OpenClaw is upgraded.
+- An **idle reset** exists (`mode: "idle"`, `idleMinutes`). It can be set globally, per
+  chat type (`resetByType.direct/group/thread`) or per channel (`resetByChannel`).
+- The docs found so far show **no per-agent reset**. An idle rule for groups would also
+  apply to every other group room. → **Q3**.
+
+Wanted behaviour for `cinema`: a new session after **60 minutes idle**, and also daily.
+The tools hold no conversation state. Everything that must survive (resume points, what's
+playing) lives in `cinemad`, so a reset never loses anything that matters. The agent
+calls `status` when it needs to know what's playing.
+
+## 10. Configuration
+
+```toml
+# /etc/pi-cinema/config.toml  (non-secret; example in config/example.config.toml)
+[player]
+subtitle_langs = ["he", "en"]
+audio_langs    = ["en", "he"]
+hwdec          = "auto"          # M0 confirms
+fullscreen     = true
+
+[projector]
+backend        = "pjlink"        # pjlink | cec | null
+host           = "192.168.1.50"
+pi_input       = "HDMI1"         # mapped to the PJLink INPT code in M0
+auto_off_min   = 15
+paused_max_min = 120
+
+[catalog]
+search_addon   = "https://v3-cinemeta.strem.io"
+stream_timeout_s = 8
+max_streams    = 6
+```
+
+Secrets live in separate files (`addons.toml`, `projector.toml`), `0640 root:cinema`.
+
+## 11. Milestones
+
+Each milestone ends with something checked on the Pi itself and written in the CHANGELOG.
+
+**M0 — Hardware check (manual, runbook 01). Blocks M3 and the defaults in §7.**
+1. Connect the Pi to the projector's HDMI input. Play a local test file with
+   `mpv --vo=gpu --hwdec=auto` from a console. Check picture, HDMI audio from the projector
+   speaker, and 1080p mode.
+2. Check that this works alongside wpa's Waydroid. Does mpv get the display (DRM master)
+   while Waydroid's compositor runs? → **Q1**.
+3. Join the projector to the home Wi-Fi, enable PJLink with a password, set standby to
+   Communication On. Then, from the Pi with the projector in standby:
+   `printf '%%1POWR ?\r' | nc <ip> 4352`. Record whether it answers, and whether
+   `POWR 1` wakes it.
+4. Record the `INPT` code for the Pi's HDMI port.
+5. CEC: `cec-ctl -d /dev/cec0 --playback -S`. Does the Epson appear, and do
+   `--image-view-on` and `--standby` work?
+6. Measure warm-up and cooldown times.
+7. Write the results into `docs/OPEN-QUESTIONS.md` and pick the backend.
+
+**M1 — Player.** `cinemad` skeleton, socket protocol, mpv lifecycle (one long-lived
+`--idle` process, restarted if it dies), play from a URL given *internally* (test only),
+pause, seek, status, subtitles (`sub-add`, `sid`, `sub-delay`), audio tracks, volume.
+Tests against a fake mpv IPC server. Check on the Pi with a public-domain stream.
+
+**M2 — Catalog.** Manifest loading, Cinemeta search, episodes, streams with filter and
+ranking, subtitles, sanitising, redaction, choice table. Fixture tests only.
+
+**M3 — Projector.** PJLink and CEC backends, power-on sequence, HDMI-connected wait,
+auto-off. Tests against a fake PJLink server. Check on hardware.
+
+**M4 — MCP server.** `cinema-mcp` with the §5 tools, launcher script, install script,
+systemd unit. Check with `openclaw mcp probe` from inside the gateway unit.
+
+**M5 — wpa integration.** The §8 PR in whatsapp-pi-agent. End-to-end test from Signal: "play
+<public-domain film>", then seek, Hebrew subtitles, stop, projector off.
+
+**M6 — Polish.** Resume points, "continue what we were watching", a replies style that
+works for family members writing in Hebrew, stats in `status`.
+
+## 12. Open questions
+
+| # | Question | Settled by |
+|---|---|---|
+| Q1 | Can mpv take the HDMI output (DRM/KMS) while Waydroid's Wayland compositor runs on the same Pi? If not: run mpv under a minimal compositor (cage), or have Waydroid run headless | M0 step 2 |
+| Q2 | Does the EB-FH52 keep Wi-Fi up in standby with Communication On, so PJLink can wake it? Does it have a wired LAN port as a fallback? | M0 step 3 |
+| Q3 | Can OpenClaw reset sessions per agent? If not: give `cinema` its own channel account, or accept a global group idle rule, or a timer calling the OpenClaw sessions CLI for that agent | Read the shipped `dist/` of the pinned version, as in wpa ADR 0012 |
+| Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
+| Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
+| Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in wpa can express either) | Family use |
