@@ -244,6 +244,24 @@ def test_play_resolves_a_choice(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+def test_play_reapplies_fullscreen(tmp_path: Path) -> None:
+    # labwc ignores --fs on the window mpv opens out of --idle (found on the Pi).
+    async def sets(fullscreen: bool) -> object:
+        choices = ChoiceTable()
+        choice_id = choices.add(Choice(URL, "Reservoir Dogs", "1080p", "Example"))
+        mpv = Mpv(PlayerConfig(fullscreen=fullscreen), tmp_path / "mpv.sock", FAKE)
+        await mpv.start()
+        try:
+            await Player(mpv, choices, LANGS, no_subtitles).play({"choice_id": choice_id})
+            assert await mpv.get("fullscreen") is fullscreen
+            return await mpv.get("fullscreen-sets")
+        finally:
+            await mpv.close()
+
+    assert asyncio.run(sets(True)) == 2
+    assert asyncio.run(sets(False)) == 0
+
+
 def play_with(
     tmp_path: Path, subs: list[tuple[str, str]], langs: tuple[str, ...], url: str = URL
 ) -> tuple[Response, JSONObject]:

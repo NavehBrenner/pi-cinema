@@ -28,6 +28,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cinemad")
     parser.add_argument("--config-dir", type=Path, default=Path("/etc/pi-cinema"))
     parser.add_argument("--socket", type=Path, default=Path("/run/pi-cinema/control.sock"))
+    # mpv's IPC socket is a full command interface (it can run programs), so it must not
+    # sit in a directory shared with the control socket's group (SPEC §2).
+    parser.add_argument("--mpv-socket", type=Path, help="default: next to --socket")
     parser.add_argument(
         "--socket-group", default="cinema", help="group owning the socket; '' to leave it"
     )
@@ -42,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as e:
         log.error("refusing to start: %s", e)
         return 2
-    mpv = Mpv(config.player, args.socket.parent / "mpv.sock")
+    mpv = Mpv(config.player, args.mpv_socket or args.socket.parent / "mpv.sock")
     choices = ChoiceTable()
     catalog = Catalog(config.catalog, choices, config.player.audio_langs)
     player = Player(mpv, choices, config.player.subtitle_langs, catalog.subtitles)

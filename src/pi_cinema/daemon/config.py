@@ -46,10 +46,17 @@ class ProjectorConfig:
     password: str = field(default="", repr=False)
 
 
+def _positive(v: object) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and v > 0
+
+
 @dataclass(frozen=True)
 class CatalogConfig:
     search_addon: str = "https://v3-cinemeta.strem.io"
     stream_timeout_s: float = 8.0
+    # Per HTTP request. Longer than stream_timeout_s lets a slow addon finish in the
+    # background and be cached for the next `streams` (#26).
+    request_timeout_s: float = 8.0
     max_streams: int = 6
     addons: tuple[str, ...] = field(default=(), repr=False)
 
@@ -169,7 +176,15 @@ def load_config(directory: Path) -> Config:
         c.get(
             "stream_timeout_s",
             f.stream_timeout_s,
-            lambda v: isinstance(v, int | float) and not isinstance(v, bool) and v > 0,
+            _positive,
+            "a positive number",
+        )
+    )
+    request_timeout_s = float(
+        c.get(
+            "request_timeout_s",
+            f.request_timeout_s,
+            _positive,
             "a positive number",
         )
     )
@@ -179,6 +194,8 @@ def load_config(directory: Path) -> Config:
     a = _Table(_read(addons_path, secret=True), "", str(addons_path))
     addons = tuple(_https(u, str(addons_path)) for u in a.texts("addons", f.addons))
     a.done()
-    catalog = CatalogConfig(search_addon, stream_timeout_s, max_streams, addons=addons)
+    catalog = CatalogConfig(
+        search_addon, stream_timeout_s, request_timeout_s, max_streams, addons=addons
+    )
 
     return Config(player, projector, catalog)

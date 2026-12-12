@@ -66,9 +66,9 @@ Reply, one line:
 
 **`protocol.py` gains its client half here.** `Request` and the line codec were left out of
 #3 deliberately, because qualety's `no-unnecessary-def`/`-class` rejects code with no second
-user in `src/`. This server is that second user. Add `Request` and an
-`encode_request`/`decode_response` pair (or one `call()` helper) to `protocol.py`, and have
-cinemad's `dispatch` keep its own parsing unless sharing is free.
+user in `src/`. This server is that second user. As built, that's one `call()` helper in
+`protocol.py`, with no `Request` class (nothing else would use it), and
+cinemad's `dispatch` keeps its own parsing.
 
 ## 4. Tools
 
@@ -110,7 +110,8 @@ Returns `results: [{title_id, name, year, kind}]`, up to 8.
 | `episode` | `int \| None` | 0–9999 |
 
 Returns `title`, `streams: [{choice_id, label, quality, size_gb, addon}]` (up to 6, best first,
-ranked per SPEC §6.3) and `failed: [addon names]`.
+ranked per SPEC §6.3), `failed: [addon names]` and `searching: [addon names]` (still running
+in the background, SPEC §6.2).
 
 **Description:**
 > List playable versions of a title, best first. For a series, give `season` and `episode`.
@@ -118,7 +119,10 @@ ranked per SPEC §6.3) and `failed: [addon names]`.
 > they expire, call `streams` again. The list is already ranked for this projector (1080p,
 > efficient codec, sensible size, the household's audio languages), so play the first one
 > unless the user asked for something specific. If the list is empty, tell the user nothing
-> playable was found. Don't retry with other spellings unless they ask.
+> playable was found. Don't retry with other spellings unless they ask. Some addons are
+> slow: if `searching` names one, it is still looking in the background. Tell the user it's
+> slow and to ask again in a couple of minutes; when they do, call `streams` again and the
+> result will be ready.
 
 ### 4.3 `play`
 
@@ -173,11 +177,19 @@ chosen track; for `delay`, `delay_ms`.
 > earlier. The value is the total offset, so to fix "subtitles are 2 seconds early" use
 > `delay_ms: 2000`, and to undo it use `0`.
 
-> ⚠️ **Check the sign of `sub-delay` on the Pi.** mpv's `sub-delay` positive value *delays*
-> subtitles. The description above assumes that. Confirm on real mpv before shipping the
-> description.
+> ✅ **Sign checked on the Pi (2026-12-12):** positive `delay_ms` shows subtitles later. The
+> first film needed +1200 ms with an addon subtitle.
 
-### 4.6 Server instructions
+### 4.6 `stop` (added after the first cut, for the family-room test)
+
+No arguments. `read_only_hint=False, destructive_hint=False`. Stops mpv and clears the screen.
+No resume point yet (#14).
+
+**Description:**
+> Stop the film that's playing and clear the screen. Use it when the user says stop, turn it
+> off, or we're done. To pick up later they'll need to ask for the film again.
+
+### 4.7 Server instructions
 
 The `MCPServer(instructions=…)` string, which OpenClaw shows the agent:
 
@@ -203,18 +215,18 @@ show the socket path, but never a URL (and there are none here to show).
 ## 6. Timeouts
 
 - **One client-side read timeout: 120 s.** It has to cover `play` today (≤ ~40 s) and after
-  #9 (+60 s projector warm-up). Everything else answers in ≤ 12 s (`streams`).
-- ⚠️ **Open: OpenClaw's own MCP tool-call timeout.** If the gateway gives up sooner, `play`
-  will show as failed while the film actually starts. Find the value in the pinned OpenClaw's
-  shipped `dist/`, the same way as hearth ADR 0012 / Q3. If it's under ~90 s, the fix
-  belongs in cinemad: `play` answers once the stream is open and does the projector part
-  first. Not in this cut.
+  #9 (+60 s projector warm-up). `streams` answers within `stream_timeout_s` (90 s on the
+  Pi, SPEC §6.2), which is under 120 s.
+- ✅ **OpenClaw's MCP request timeout** on 2026.12.10 defaults to 60 s
+  (`DEFAULT_REQUEST_TIMEOUT_MS`, found by hearth). It's settable per server, so hearth sets
+  `mcp.servers.cinema.requestTimeoutMs: 150000`. That keeps the order streams 90 s <
+  cinema-mcp 120 s < gateway 150 s, so the innermost layer always answers first.
 
 ## 7. Code layout
 
 ```
 src/pi_cinema/protocol.py        + Request, client codec (§3)
-src/pi_cinema/mcp/__main__.py    the server: MCPServer, five @server.tool functions, main()
+src/pi_cinema/mcp/__main__.py    the server: MCPServer, five tool functions, TOOLS, main()
 tests/test_mcp.py                tests (§9)
 pyproject.toml                   + dependency, + script
 ```
@@ -222,8 +234,15 @@ pyproject.toml                   + dependency, + script
 - **SDK:** `mcp>=2.3,<3` (2.3.0 is current; hearth runs 2.0.0 on the Pi with the same API).
 - ⚠️ **The class is `MCPServer` (`from mcp.server.mcpserver import MCPServer`), not
   `FastMCP`.** `mcp.server.fastmcp` was removed in 2.0. Most examples and most model memory
-  still say FastMCP. Copy the decorator shape from hearth's `src/wpa_mcp/__main__.py`:
-  `@server.tool(name=…, description=…, annotations=ToolAnnotations(…))`.
+  still say FastMCP.
+- **Registration (as built):** not hearth's `@server.tool(…)` decorator, because qualety
+  counts a decorated function as unused (see §8). The tools are plain module-level
+  functions whose docstrings are their descriptions. `main()` registers each one from a
+  `TOOLS` table with `server.add_tool(fn, description=…, annotations=…)`, after collapsing
+  the docstring's whitespace (the SDK passes docstrings through raw).
+- **Return type (as built):** `dict[str, object]`. pydantic can't build an output schema
+  from the recursive `JSON` alias, and a `Mapping` return gets wrapped in `{"result": …}`.
+  A `dict` return keeps the structured result flat.
 - **Annotations:** `search` and `streams` are `read_only_hint=True`. `play`, `seek` and
   `subtitles` are `read_only_hint=False, destructive_hint=False`.
 - **Entry point:** `[project.scripts] cinema-mcp = "pi_cinema.mcp.__main__:main"`, with
@@ -241,12 +260,15 @@ pyproject.toml                   + dependency, + script
 ## 8. Rules this code must pass (`uv run poe check`)
 
 - **mypy strict with hearth's flags.** `disallow_any_explicit` means no `Any`; use the
-  `JSON` alias from `protocol.py`. `disallow_any_decorated`: hearth's decorated tools pass
-  it on the same SDK. If yours don't, the fix is a typed return (`dict[str, JSON]`), not an
-  ignore.
+  `JSON` alias from `protocol.py` for arguments and `object` for values. `Callable[..., …]`
+  counts as an explicit `Any`, so the `TOOLS` table is a tuple of pairs, not a typed dict.
 - **qualety.** Tests don't count as uses, and there are no inline ignores. A helper needs
-  two callers in `src/`. The five tools share one `_call(op, args)`, which is fine.
-  Decorated tool functions count as used through the decorator.
+  two callers in `src/`, unless it's over 10 lines or has nested control flow. The five
+  tools call `protocol.call()` directly. **Correction:** decorated functions do *not*
+  count as used. Being passed as a value (the `TOOLS` table) does. `main()` is still
+  flagged because qualety doesn't read `[project.scripts]`, so the rule is off repo-wide
+  until [qualety#152](https://github.com/NavehBrenner/qualety/issues/152) ships. #23
+  tracks turning it back on.
 - **The `single-source-threshold` rule** fires on a second definition of the same constant.
   Don't redeclare the 30-minute TTL, the 10 000 ms delay bound or similar. The `Field`
   bounds in signatures are schema for the model, so give them their own names (e.g.

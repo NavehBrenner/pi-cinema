@@ -1,6 +1,6 @@
 # pi-cinema — specification
 
-**Status:** draft v0.4, 2026-12-12 (v0.4: audio language in stream ranking, §6.3; v0.3: qualety as the conformance gate, §4.1; v0.2: the agent repo is now hearth). Nothing is built yet. The first milestone (M0) is a
+**Status:** draft v0.5, 2026-12-12 (v0.5: first run on the Pi: Bluetooth speaker, display and socket layout, streams timeout, §2.1, §3, §6.2; v0.4: audio language in stream ranking, §6.3; v0.3: qualety as the conformance gate, §4.1; v0.2: the agent repo is now hearth). Nothing is built yet. The first milestone (M0) is a
 manual hardware check, and parts of this spec stay provisional until it passes.
 
 ## 1. What this is
@@ -51,8 +51,26 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
 | Kernel | `kernel8.img` (4 KB pages) | Already required by hearth's Waydroid setup |
 | Projector | **Epson EB-FH52**, 1080p, lamp, 16 W built-in speaker | Built-in wireless LAN and Miracast. Whether it has a wired LAN port: **verify in M0** |
 | Video link | HDMI cable from the Pi to the projector's HDMI input | A spare cable is already attached to the projector. The HDMI Wi-Fi dongle on the second input is not used by pi-cinema |
-| Audio | HDMI audio to the projector's speaker | External speakers are out of scope for v1 |
+| Audio | A paired Bluetooth speaker (JBL Clip 4) when it's on, otherwise HDMI audio to the projector's speaker | Bluetooth adds roughly 150–250 ms of audio lag (SBC). §2.1 |
 | Control link | Projector on home Wi-Fi (PJLink), and/or HDMI-CEC (Epson calls it *HDMI Link*) | Chosen in M0 (§7) |
+
+### 2.1 Found on the first run (2026-12-12)
+
+- **Display.** The Pi runs a labwc desktop session for uid 1000, and mpv draws on it as a
+  Wayland client. labwc ignores `--fs` on the window mpv opens when leaving `--idle`, so
+  `play` re-applies fullscreen once the video is up.
+- **Popups.** Desktop components (the panel's Bluetooth applet, for one) can put dialogs over
+  the film. The cinema display must run no panel or notification source: a kiosk-style
+  session. The agent is never expected to close dialogs.
+- **Audio.** Audio goes through the desktop session's PipeWire. The speaker is paired once
+  by the owner (it needs a button press on the speaker anyway). cinemad only connects an
+  already-paired, trusted speaker named in config, and falls back to HDMI. **No agent
+  tool pairs devices**, so a chat message can't bond something nearby to the Pi.
+- **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
+  The right value depends on the release and the subtitle file (+1200 ms on the first film),
+  so it stays a tool and not config.
+- **Addons can be very slow.** The owner's main addon takes about a minute on a title's
+  first request and 15–25 s once warm (§6.2).
 
 The Pi 5 decodes HEVC in hardware and H.264 in software. Software H.264 is fine at 1080p,
 which matches the projector, so stream ranking prefers ≤1080p and HEVC where it can (§6.3).
@@ -69,7 +87,7 @@ which matches the projector, so stream ranking prefers ≤1080p and HEVC where i
                          ▼  /run/pi-cinema/control.sock
                    cinemad (systemd service)            uid cinema; groups video, render, audio
                     ├─ catalog: Stremio addon client    HTTPS to configured addons
-                    ├─ player: owns one mpv process     mpv --idle --input-ipc-server
+                    ├─ player: owns one mpv process     mpv --idle --input-ipc-server (--mpv-socket)
                     ├─ projector: PJLink | CEC backend  TCP 4352 / /dev/cec0
                     └─ state: choices, resume points    /var/lib/pi-cinema
 ```
@@ -90,6 +108,14 @@ which matches the projector, so stream ranking prefers ≤1080p and HEVC where i
 
 `cinema-mcp` holds no state and no secrets. It translates MCP tool calls into socket
 requests and formats the replies.
+
+### Two sockets, two directories
+
+The control socket's directory is shared with the gateway through a group. mpv's own IPC
+socket is a full command interface: `loadfile` takes any URL or path, and `run` executes
+programs as cinemad's user. So it lives where only cinemad's user can reach it
+(`--mpv-socket`), **never** next to the control socket. A file mode on mpv's socket is not
+enough on its own: one umask or ACL change would hand the gateway a shell.
 
 ### The agent never handles an identifier
 
@@ -257,8 +283,16 @@ whose `resources` and `types` cover the request.
 
 ### 6.2 Requests
 
-- Query stream addons in parallel. Timeout per addon: 8 s. The overall `streams` call
-  gives up after 12 s and returns whatever arrived.
+- Query stream addons in parallel. `streams` gives up after `stream_timeout_s` (default
+  8 s, 90 s on the Pi) and returns whatever arrived.
+- Each HTTP request has its own bound, `request_timeout_s` (default 8 s, **240 s on the
+  Pi**, where the owner's addon takes 15 s to 3 min). When it's longer than
+  `stream_timeout_s`, a request that's still running when `streams` returns carries on in
+  the background and lands in the cache. `streams` names that addon in `searching`, and
+  the agent tells the family to ask again in a couple of minutes. One request per URL is in
+  flight at a time. A push notification when it lands is a possible follow-up (needs
+  OpenClaw hooks ingress; #26 has the research).
+- Subtitle addons get their own 10 s bound, because `play` waits on them.
 - Cache each response for 10 minutes (in memory), so asking again doesn't refetch.
 - One slow or failing addon never fails the call. It is dropped and named in the reply.
 
@@ -399,7 +433,8 @@ paused_max_min = 120
 
 [catalog]
 search_addon   = "https://v3-cinemeta.strem.io"
-stream_timeout_s = 8
+stream_timeout_s = 8             # the Pi uses 90 (§6.2)
+request_timeout_s = 8            # the Pi uses 240 (§6.2)
 max_streams    = 6
 ```
 
@@ -455,3 +490,4 @@ works for family members writing in Hebrew, stats in `status`.
 | Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
 | Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
 | Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in hearth can express either) | Family use |
+| Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11 |
