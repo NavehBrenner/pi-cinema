@@ -43,22 +43,37 @@ def _fetch(url: str, timeout_s: float) -> object:
 
 
 class Fetcher:
-    """GET JSON with a per-request timeout and a 10-minute in-memory cache (SPEC §6.2)."""
+    """GET JSON with a per-request timeout and a 10-minute in-memory cache (SPEC §6.2).
+
+    A request outlives a caller that stops waiting: `streams` gives up on a slow addon, the
+    request finishes in the background, and the next `streams` is answered from the cache
+    (#26). One request per URL is in flight at a time; later callers join it.
+    """
 
     def __init__(self, timeout_s: float) -> None:
         self._timeout_s = timeout_s
         self._cache: dict[str, tuple[float, object]] = {}
+        self._inflight: dict[str, asyncio.Task[object]] = {}
 
     async def get(self, url: str) -> object:
-        now = time.monotonic()
         hit = self._cache.get(url)
-        if hit and hit[0] > now:
+        if hit and hit[0] > time.monotonic():
             return hit[1]
+        task = self._inflight.get(url)
+        if task is None:
+            task = self._inflight[url] = asyncio.create_task(self._load(url))
+            task.add_done_callback(lambda t: self._inflight.pop(url, None))
+            # Retrieve the exception, so an abandoned failure isn't logged as never retrieved.
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return await asyncio.shield(task)
+
+    async def _load(self, url: str) -> object:
         # ponytail: urllib in a worker thread, so no HTTP dependency. A thread can't be
         # cancelled; the socket timeout bounds how long an abandoned one lingers.
         data = await asyncio.wait_for(
             asyncio.to_thread(_fetch, url, self._timeout_s), self._timeout_s
         )
+        now = time.monotonic()
         self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
         self._cache[url] = (now + CACHE_TTL_S, data)
         return data

@@ -4,6 +4,13 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Slow addons (#26, option 0): `request_timeout_s` (config, 240 s on the Pi) bounds each
+  addon request separately from the `streams` wait. A request still running when
+  `streams` returns finishes in the background and is cached. `streams` reports that addon
+  under `searching` with "ask again in a couple of minutes", and the tool description tells
+  the agent to relay that. Concurrent requests for the same URL share one fetch. Hardware
+  finding: the owner's addon took 14 s, 25 s, 132 s and 180 s for the same title in one
+  evening.
 - cinema-mcp, first cut (#10): a stdio MCP server (`cinema-mcp --socket PATH`, default
   `/run/pi-cinema/control.sock`) with five tools: `search`, `streams`, `play`, `seek`,
   `subtitles`. Each call is one request on a fresh socket connection, with a 120 s

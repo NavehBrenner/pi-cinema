@@ -33,6 +33,8 @@ MAX_EPISODES = 100
 # `streams` waits up to stream_timeout_s (config) for all addons together. Subtitles get
 # their own short bound, because `play` waits on them and the agent waits on `play`.
 SUBTITLES_TIMEOUT_S = 10.0
+# An addon's display name comes from its (normally cached) manifest; past this, use the host.
+NAME_LOOKUP_S = 1.0
 KINDS = ("movie", "series")
 _TITLE_ID = re.compile(r"tt\d{1,10}")
 _YEAR = re.compile(r"\d{4}")
@@ -75,7 +77,10 @@ class Catalog:
     ) -> None:
         self._audio_langs = audio_langs
         self._timeout_s = config.stream_timeout_s
-        fetcher = Fetcher(config.stream_timeout_s)
+        # A request still running when `streams` stops waiting keeps going and is cached,
+        # as long as the request bound is the longer one (#26).
+        self._keeps_searching = config.request_timeout_s > config.stream_timeout_s
+        fetcher = Fetcher(config.request_timeout_s)
         self._meta = Addon(config.search_addon, fetcher)
         self._addons = [Addon(url, fetcher) for url in config.addons]
         self._max_streams = config.max_streams
@@ -180,16 +185,27 @@ class Catalog:
 
         found: list[tuple[str, Mapping[str, object]]] = []
         failed: list[JSON] = []
+        searching: list[JSON] = []
         for addon, task in zip(self._addons, tasks, strict=True):
-            if not task.done():
-                task.cancel()
+            pending = not task.done()
+            if pending:
+                task.cancel()  # the request itself carries on in the fetcher
                 error: BaseException | None = TimeoutError("no answer in time")
             else:
                 error = task.exception()
             try:
-                name = clean((await addon.manifest()).get("name", addon.host), MAX_LABEL_CHARS)
+                name = clean(
+                    (await asyncio.wait_for(addon.manifest(), NAME_LOOKUP_S)).get(
+                        "name", addon.host
+                    ),
+                    MAX_LABEL_CHARS,
+                )
             except (AddonError, TimeoutError):
                 name = addon.host
+            if pending and self._keeps_searching:
+                log.info("streams from %s: still searching in the background", addon.host)
+                searching.append(name)
+                continue
             if error is not None:
                 log.warning("streams from %s failed: %s", addon.host, error)
                 failed.append(name)
@@ -230,7 +246,16 @@ class Catalog:
             message += "; no stream addons are configured"
         if failed:
             message += f"; no answer from {', '.join(str(f) for f in failed)}"
-        return Response(True, message, {"title": title, "streams": streams, "failed": failed})
+        if searching:
+            message += (
+                f"; {', '.join(str(s) for s in searching)} is still searching, "
+                "ask again in a couple of minutes"
+            )
+        return Response(
+            True,
+            message,
+            {"title": title, "streams": streams, "failed": failed, "searching": searching},
+        )
 
     async def subtitles(self, choice: Choice) -> list[tuple[str, str]]:
         """``(lang, url)`` from every addon serving subtitles for this release, in addon

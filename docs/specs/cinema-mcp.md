@@ -110,7 +110,8 @@ Returns `results: [{title_id, name, year, kind}]`, up to 8.
 | `episode` | `int \| None` | 0–9999 |
 
 Returns `title`, `streams: [{choice_id, label, quality, size_gb, addon}]` (up to 6, best first,
-ranked per SPEC §6.3) and `failed: [addon names]`.
+ranked per SPEC §6.3), `failed: [addon names]` and `searching: [addon names]` (still running
+in the background, SPEC §6.2).
 
 **Description:**
 > List playable versions of a title, best first. For a series, give `season` and `episode`.
@@ -118,7 +119,10 @@ ranked per SPEC §6.3) and `failed: [addon names]`.
 > they expire, call `streams` again. The list is already ranked for this projector (1080p,
 > efficient codec, sensible size, the household's audio languages), so play the first one
 > unless the user asked for something specific. If the list is empty, tell the user nothing
-> playable was found. Don't retry with other spellings unless they ask.
+> playable was found. Don't retry with other spellings unless they ask. Some addons are
+> slow: if `searching` names one, it is still looking in the background. Tell the user it's
+> slow and to ask again in a couple of minutes; when they do, call `streams` again and the
+> result will be ready.
 
 ### 4.3 `play`
 

@@ -24,6 +24,7 @@ auto_off_min = 20
 
 [catalog]
 stream_timeout_s = 5
+request_timeout_s = 240
 max_streams = 4
 """
 
@@ -52,7 +53,10 @@ def test_full_config(tmp_path: Path) -> None:
         backend="pjlink", host="192.0.2.50", auto_off_min=20, password="pw"
     )
     assert c.catalog == CatalogConfig(
-        stream_timeout_s=5.0, max_streams=4, addons=("https://addon.example/KEY",)
+        stream_timeout_s=5.0,
+        request_timeout_s=240.0,
+        max_streams=4,
+        addons=("https://addon.example/KEY",),
     )
     assert "pw" not in repr(c) and "KEY" not in repr(c)
 

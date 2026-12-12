@@ -68,6 +68,7 @@ def config(base: str, *addons: str) -> CatalogConfig:
     return CatalogConfig(
         search_addon=f"{base}/cinemeta",
         stream_timeout_s=0.3,
+        request_timeout_s=0.3,
         addons=tuple(f"{base}/{a}/manifest.json" for a in addons),
     )
 
@@ -170,6 +171,28 @@ def test_streams_movie(base: str) -> None:
             "&filename=Dune.Part.Two.2024.1080p.WEB-DL.x265.mkv"
         ),
     )
+
+
+def test_slow_addon_finishes_in_the_background(base: str) -> None:
+    # #26: the request outlives the `streams` call that gave up on it, and is cached.
+    catalog = Catalog(replace(config(base, "slow", "second"), request_timeout_s=5.0), ChoiceTable())
+
+    def addons(r: Response) -> set[str]:
+        streams = r.data["streams"]
+        assert isinstance(streams, list)
+        return {str(s["addon"]) for s in streams if isinstance(s, dict)}
+
+    async def go() -> tuple[Response, Response]:
+        first = await catalog.streams({"title_id": "tt15239678"})
+        await asyncio.sleep(1.2)  # the slow addon answers after 1 s
+        return first, await catalog.streams({"title_id": "tt15239678"})
+
+    first, second = asyncio.run(go())
+    assert first.data["searching"] == ["Slow Source"] and first.data["failed"] == []
+    assert "Slow Source is still searching, ask again" in first.message
+    assert addons(first) == {"Second Source"}
+    assert second.data["searching"] == [] and second.data["failed"] == []
+    assert addons(second) == {"Second Source", "Slow Source"}
 
 
 def test_streams_episode(base: str) -> None:

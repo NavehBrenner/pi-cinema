@@ -73,7 +73,9 @@ async def streams(
     projector (1080p, efficient codec, sensible size, the household's audio languages), so
     play the first one unless the user asked for something specific. If the list is empty,
     tell the user nothing playable was found. Don't retry with other spellings unless they
-    ask.
+    ask. Some addons are slow: if `searching` names one, it is still looking in the
+    background. Tell the user it's slow and to ask again in a couple of minutes; when they
+    do, call `streams` again and the result will be ready.
     """
     args: JSONObject = {"title_id": title_id, "season": season, "episode": episode}
     return await call(SOCKET, "streams", args, CALL_TIMEOUT_S)

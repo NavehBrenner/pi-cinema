@@ -284,8 +284,14 @@ whose `resources` and `types` cover the request.
 ### 6.2 Requests
 
 - Query stream addons in parallel. `streams` gives up after `stream_timeout_s` (default
-  8 s, **90 s on the Pi**, because the owner's addon needs it) and returns whatever arrived.
-  The same value bounds each HTTP request.
+  8 s, 90 s on the Pi) and returns whatever arrived.
+- Each HTTP request has its own bound, `request_timeout_s` (default 8 s, **240 s on the
+  Pi**, where the owner's addon takes 15 s to 3 min). When it's longer than
+  `stream_timeout_s`, a request that's still running when `streams` returns carries on in
+  the background and lands in the cache. `streams` names that addon in `searching`, and
+  the agent tells the family to ask again in a couple of minutes. One request per URL is in
+  flight at a time. A push notification when it lands is a possible follow-up (needs
+  OpenClaw hooks ingress; #26 has the research).
 - Subtitle addons get their own 10 s bound, because `play` waits on them.
 - Cache each response for 10 minutes (in memory), so asking again doesn't refetch.
 - One slow or failing addon never fails the call. It is dropped and named in the reply.
@@ -428,6 +434,7 @@ paused_max_min = 120
 [catalog]
 search_addon   = "https://v3-cinemeta.strem.io"
 stream_timeout_s = 8             # the Pi uses 90 (§6.2)
+request_timeout_s = 8            # the Pi uses 240 (§6.2)
 max_streams    = 6
 ```
 
