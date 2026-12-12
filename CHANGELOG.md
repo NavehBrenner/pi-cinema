@@ -4,6 +4,17 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Catalog (#5): `search` (Cinemeta), `episodes` and `streams` socket ops. Stream addons
+  are queried in parallel (per-addon timeout from config, 12 s overall). Routing follows
+  each manifest's `resources`/`types`/`idPrefixes`. Responses are cached for 10 min,
+  partial results are fine, and addons that fail are named in the reply. Only direct
+  HTTP(S) streams are kept (no torrent, magnet or YouTube). Addon responses are capped at 4 MB.
+- `play` op (#5): takes a choice id from `streams` (`c1`…, valid 30 min, see
+  `state.ChoiceTable`) and loads it in mpv with the film's title. Stream URLs never leave
+  cinemad.
+- Third-party text is cleaned the same way everywhere (`protocol.clean`): control
+  characters and markup stripped, titles cut to 120 and labels to 80 characters, and
+  `description` is never returned. Player track titles now use it too.
 - Player (#4): cinemad owns one long-lived `mpv --idle` and talks to it over JSON IPC.
   If mpv dies it is restarted (idle) with a backoff from 0.5 s up to 30 s.
 - Socket ops (#4): `status`, `pause`, `resume`, `seek` (clamped to `[0, duration]`),

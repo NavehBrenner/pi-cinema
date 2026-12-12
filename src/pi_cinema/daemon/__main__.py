@@ -9,11 +9,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from pi_cinema.catalog.catalog import Catalog
 from pi_cinema.daemon.config import ConfigError, load_config
 from pi_cinema.daemon.server import Handler, RedactingFormatter, serve
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
 from pi_cinema.protocol import Response
+from pi_cinema.state import ChoiceTable
 
 log = logging.getLogger("cinemad")
 
@@ -41,9 +43,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("refusing to start: %s", e)
         return 2
     mpv = Mpv(config.player, args.socket.parent / "mpv.sock")
-    player = Player(mpv)
+    choices = ChoiceTable()
+    catalog = Catalog(config.catalog, choices)
+    player = Player(mpv, choices)
     handlers: dict[str, Handler] = {
         "ping": _ping,
+        "search": catalog.search,
+        "episodes": catalog.episodes,
+        "streams": catalog.streams,
+        "play": player.play,
         "status": player.status,
         "pause": player.pause,
         "resume": player.resume,

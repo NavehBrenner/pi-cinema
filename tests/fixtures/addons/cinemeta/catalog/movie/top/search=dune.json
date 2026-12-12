@@ -1,0 +1,64 @@
+{
+ "metas": [
+  {
+   "id": "tt1160419",
+   "type": "movie",
+   "name": "Dune",
+   "releaseInfo": "2021"
+  },
+  {
+   "id": "tt15239678",
+   "type": "movie",
+   "name": "Dune: Part Two",
+   "releaseInfo": "2024"
+  },
+  {
+   "id": "tt0087182",
+   "type": "movie",
+   "name": "Dune",
+   "releaseInfo": "1984"
+  },
+  {
+   "id": "tt0058625",
+   "type": "movie",
+   "name": "Woman in the Dunes",
+   "releaseInfo": "1964"
+  },
+  {
+   "id": "tt1935156",
+   "type": "movie",
+   "name": "Jodorowsky's Dune",
+   "releaseInfo": "2013"
+  },
+  {
+   "id": "tt15331462",
+   "type": "movie",
+   "name": "Planet Dune",
+   "releaseInfo": "2021"
+  },
+  {
+   "id": "tt6910678",
+   "type": "movie",
+   "name": "The Dunes",
+   "releaseInfo": "2021"
+  },
+  {
+   "id": "tt11835714",
+   "type": "movie",
+   "name": "Dune Drifter",
+   "releaseInfo": "2020"
+  },
+  {
+   "id": "tt0099474",
+   "type": "movie",
+   "name": "Dune Warriors",
+   "releaseInfo": "1991"
+  },
+  {
+   "id": "tt45048320",
+   "type": "movie",
+   "name": "Dune - The Real Story",
+   "releaseInfo": "2026"
+  }
+ ]
+}

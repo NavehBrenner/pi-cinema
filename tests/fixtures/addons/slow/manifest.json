@@ -1,0 +1,9 @@
+{
+ "id": "example.slow",
+ "name": "Slow Source",
+ "version": "0.1.0",
+ "resources": ["stream"],
+ "types": ["movie"],
+ "idPrefixes": ["tt"],
+ "catalogs": []
+}

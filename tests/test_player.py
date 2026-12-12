@@ -15,6 +15,7 @@ from pi_cinema.daemon.config import PlayerConfig
 from pi_cinema.player.mpv import Mpv, MpvError, expand_langs
 from pi_cinema.player.player import Player
 from pi_cinema.protocol import Refused
+from pi_cinema.state import Choice, ChoiceTable
 
 FAKE = [sys.executable, str(Path(__file__).parent / "fakes" / "fake_mpv.py")]
 URL = "https://media.example/films/night.mkv"
@@ -27,7 +28,7 @@ def run(tmp_path: Path, scenario: Scenario, config: PlayerConfig | None = None) 
         mpv = Mpv(config or PlayerConfig(), tmp_path / "mpv.sock", FAKE)
         await mpv.start()
         try:
-            await scenario(mpv, Player(mpv))
+            await scenario(mpv, Player(mpv, ChoiceTable()))
         finally:
             await mpv.close()
 
@@ -76,7 +77,7 @@ def test_load_applies_language_preferences(tmp_path: Path) -> None:
         assert status["subtitle"] == {
             "track_id": 1,
             "lang": "eng",
-            "title": "English[31m",
+            "title": "English 31m",
             "external": False,
             "selected": True,
         }
@@ -207,7 +208,29 @@ def test_not_running(tmp_path: Path) -> None:
         mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", [str(tmp_path / "no-mpv")])
         await mpv.start()
         try:
-            await scenario(mpv, Player(mpv))
+            await scenario(mpv, Player(mpv, ChoiceTable()))
+        finally:
+            await mpv.close()
+
+    asyncio.run(go())
+
+
+def test_play_resolves_a_choice(tmp_path: Path) -> None:
+    choices = ChoiceTable()
+    choice_id = choices.add(Choice(URL, "Night of the Living Dead", "Archive 480p", "Archive"))
+
+    async def go() -> None:
+        mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE)
+        await mpv.start()
+        try:
+            p = Player(mpv, choices)
+            played = await p.play({"choice_id": choice_id})
+            assert played.message == "playing Night of the Living Dead (Archive 480p, from Archive)"
+            status = (await p.status({})).data
+            assert status["state"] == "playing" and status["title"] == "Night of the Living Dead"
+            for bad in ({"choice_id": "c99"}, {}, {"choice_id": choice_id, "resume": "yes"}):
+                with pytest.raises(Refused):
+                    await p.play(bad)
         finally:
             await mpv.close()
 

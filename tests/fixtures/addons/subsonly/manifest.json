@@ -1,0 +1,9 @@
+{
+ "id": "example.subs",
+ "name": "Subtitles Only",
+ "version": "1.0.0",
+ "resources": ["subtitles"],
+ "types": ["movie", "series"],
+ "idPrefixes": ["tt"],
+ "catalogs": []
+}
