@@ -69,6 +69,10 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
 - **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
   The right value depends on the release and the subtitle file (+1200 ms on the first film),
   so it stays a tool and not config.
+- **Service (test deploy).** cinemad runs as a systemd *user* service of the desktop user
+  (`deploy/systemd/pi-cinema.service`), from the root-owned `/opt/pi-cinema`, with
+  `NoNewPrivileges=yes` because that user has sudo. A user service gets the Wayland
+  display and PipeWire for free. The separate `cinema` user of §3 waits on Q7.
 - **Addons can be very slow.** The owner's main addon takes about a minute on a title's
   first request and 15–25 s once warm (§6.2).
 
@@ -490,4 +494,4 @@ works for family members writing in Hebrew, stats in `status`.
 | Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
 | Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
 | Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in hearth can express either) | Family use |
-| Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11 |
+| Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11. Until then: a user unit for uid 1000 with `NoNewPrivileges` (§2.1) |

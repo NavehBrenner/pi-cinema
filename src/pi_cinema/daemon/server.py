@@ -25,6 +25,10 @@ SOCKET_MODE = 0o660
 _URL = re.compile(r"\b(https?://)(?:[^\s/@]*@)?([^\s/?#]+)[^\s\"'<>)]*")
 
 
+class AlreadyServing(Exception):
+    """Another cinemad is live on the control socket."""
+
+
 class RedactingFormatter(logging.Formatter):
     """Applied to the whole formatted record, so tracebacks are redacted too."""
 
@@ -68,8 +72,15 @@ async def serve(
         finally:
             writer.close()
 
-    # ponytail: a stale socket from a crashed run is simply replaced. systemd runs one cinemad.
-    path.unlink(missing_ok=True)
+    # A stale socket from a crashed run is replaced, but a live one is never taken over:
+    # that left two cinemads running, with `stop` reaching the wrong one (#11).
+    try:
+        _, writer = await asyncio.open_unix_connection(path)
+    except OSError:
+        path.unlink(missing_ok=True)
+    else:
+        writer.close()
+        raise AlreadyServing(f"another cinemad is serving {path}")
     server = await asyncio.start_unix_server(client, path)
     os.chmod(path, SOCKET_MODE)
     if group is not None:

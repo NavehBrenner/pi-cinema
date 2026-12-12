@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from pi_cinema.catalog.catalog import Catalog
 from pi_cinema.daemon.config import ConfigError, load_config
-from pi_cinema.daemon.server import Handler, RedactingFormatter, serve
+from pi_cinema.daemon.server import AlreadyServing, Handler, RedactingFormatter, serve
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
 from pi_cinema.protocol import Response
@@ -22,6 +23,23 @@ log = logging.getLogger("cinemad")
 
 async def _ping(_args: dict[str, object]) -> Response:
     return Response(True, "cinemad is running")
+
+
+async def _run(mpv: Mpv, socket: Path, handlers: Mapping[str, Handler], group: str | None) -> None:
+    """Serve until SIGTERM (systemd stop) or Ctrl-C, and take mpv down too.
+
+    Without this a stopped cinemad left its mpv playing, unreachable (found on the Pi, #11).
+    """
+    task = asyncio.current_task()
+    assert task is not None
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+    await mpv.start()
+    try:
+        server = await serve(socket, handlers, group=group)
+        log.info("listening on %s", socket)
+        await server.serve_forever()
+    finally:
+        await mpv.close()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -64,11 +82,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "volume": player.volume,
         "stop": player.stop,
     }
-    with asyncio.Runner() as runner:
-        runner.run(mpv.start())
-        server = runner.run(serve(args.socket, handlers, group=args.socket_group or None))
-        log.info("listening on %s", args.socket)
-        runner.run(server.serve_forever())
+    try:
+        asyncio.run(_run(mpv, args.socket, handlers, args.socket_group or None))
+    except AlreadyServing as e:
+        log.error("refusing to start: %s", e)
+        return 2
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        log.info("stopped")
     return 0
 
 
