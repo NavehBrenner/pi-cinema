@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from urllib.parse import quote
 
 from pi_cinema.catalog.addons import Addon, AddonError, Fetcher, as_list
+from pi_cinema.catalog.rank import rank
 from pi_cinema.daemon.config import CatalogConfig
 from pi_cinema.protocol import (
     JSON,
@@ -170,7 +171,7 @@ class Catalog:
         if season is not None:
             title = f"{title} S{season:02d}E{episode:02d}"
 
-        found: list[tuple[str, dict[str, object]]] = []
+        found: list[tuple[str, Mapping[str, object]]] = []
         failed: list[JSON] = []
         for addon, task in zip(self._addons, tasks, strict=True):
             if not task.done():
@@ -191,13 +192,22 @@ class Catalog:
                 if isinstance(stream, dict) and _stream_url(stream):
                     found.append((name, stream))
 
-        # ponytail: addon order, then the addon's own order. Ranking (§6.3) is #6.
         streams: list[JSON] = []
-        for name, stream in found[: self._max_streams]:
-            label = clean(f"{stream.get('name', '')} {stream.get('title', '')}", MAX_LABEL_CHARS)
-            url = _stream_url(stream) or ""
-            choice_id = self._choices.add(Choice(url, title, label, name))
-            streams.append({"choice_id": choice_id, "label": label, "addon": name})
+        for r in rank(found, film=season is None)[: self._max_streams]:
+            label = clean(
+                f"{r.stream.get('name', '')} {r.stream.get('title', '')}", MAX_LABEL_CHARS
+            )
+            url = _stream_url(r.stream) or ""
+            choice_id = self._choices.add(Choice(url, title, label, r.addon))
+            streams.append(
+                {
+                    "choice_id": choice_id,
+                    "label": label,
+                    "quality": r.quality,
+                    "size_gb": r.size_gb,
+                    "addon": r.addon,
+                }
+            )
 
         message = f"{len(streams)} stream(s) for {title}"
         if not self._addons:

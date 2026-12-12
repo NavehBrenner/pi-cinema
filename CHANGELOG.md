@@ -4,6 +4,10 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Stream ranking (#6): `streams` now ranks ≤1080p before 2160p, HEVC before H.264, films
+  of 1–15 GB first, then addon order. Each stream reports `quality` (e.g. `1080p HEVC`) and
+  `size_gb`, parsed from labels and `behaviorHints`. Episodes skip the size preference
+  for now.
 - Catalog (#5): `search` (Cinemeta), `episodes` and `streams` socket ops. Stream addons
   are queried in parallel (per-addon timeout from config, 12 s overall). Routing follows
   each manifest's `resources`/`types`/`idPrefixes`. Responses are cached for 10 min,
