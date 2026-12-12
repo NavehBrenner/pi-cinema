@@ -76,6 +76,10 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
   (`deploy/systemd/pi-cinema.service`), from the root-owned `/opt/pi-cinema`, with
   `NoNewPrivileges=yes` because that user has sudo. A user service gets the Wayland
   display and PipeWire for free. The separate `cinema` user of §3 waits on Q7.
+- **mpv at boot.** Right after a reboot mpv missed its 10 s startup window twice and came
+  up on the third try, about 25 s after cinemad. cinemad's restart loop covers it. If it
+  gets worse, raise `STARTUP_TIMEOUT_S` rather than ordering the unit after the desktop
+  (labwc isn't a systemd unit here).
 - **Addons can be very slow.** The owner's main addon takes about a minute on a title's
   first request and 15–25 s once warm (§6.2).
 

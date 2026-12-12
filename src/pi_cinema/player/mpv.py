@@ -80,7 +80,9 @@ class Mpv:
                 await self._run_once()
                 log.warning("mpv exited")
             except (OSError, TimeoutError) as e:
-                log.error("mpv failed: %s", e)
+                # A startup timeout has an empty message; say what it means. Seen twice at
+                # boot on the Pi, where the third try worked (SPEC §2.1).
+                log.error("mpv failed: %s", str(e) or f"no IPC socket within {STARTUP_TIMEOUT_S}s")
             if loop.time() - started > HEALTHY_RUN_S:
                 delay = RESTART_MIN_S
             log.info("restarting mpv in %.1fs", delay)

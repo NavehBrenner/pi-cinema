@@ -4,6 +4,9 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Hardware finding (reboot test): cinemad came back by itself as a user service, but mpv
+  missed its 10 s startup window twice during boot before starting. The log now says "no
+  IPC socket within 10.0s" instead of an empty "mpv failed:".
 - Bluetooth speaker on `play` (#25): `[player] speaker` (an already-paired address) and
   `speaker_volume`. In parallel with opening the stream, `play` connects the speaker if it
   isn't connected, waits for PipeWire to make it the output, and fixes a sink at volume 0
