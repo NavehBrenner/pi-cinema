@@ -255,6 +255,7 @@ almost word for word. Errors are values, not exceptions.
 | `subtitles` | `action: "list" \| "set" \| "off" \| "delay"`, `lang?`, `track_id?`, `delay_ms?` | `list` merges embedded tracks with addon subtitles (from subtitle addons). `set` picks one by language or id. `delay` adjusts sync (±10 000 ms) |
 | `audio_track` | `action: "list" \| "set"`, `track_id?` | For multi-language releases |
 | `volume` | `level: int` (0–100) | mpv volume. Projector volume stays where it is |
+| `fullscreen` | — | Re-fits mpv's window to the screen (labwc sometimes leaves it small and off-centre, §2.1). Reports the window and screen sizes. `play` does the same check itself |
 | `stop` | — | Stops playback and saves the resume point. Starts the auto-off timer (§7.3) |
 | `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `off` stops playback first |
 

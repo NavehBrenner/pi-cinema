@@ -4,6 +4,22 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- cinema-mcp gets the rest of its tools (#24): `episodes`, `status`, `pause`, `resume`,
+  `volume`, `audio_track` and `fullscreen`, 13 in all. Each is one cinemad op.
+- New cinemad op `fullscreen`, and `play` now checks the picture (#24). Hardware finding
+  (2026-12-12): even with the toggle after `vo-configured`, the film sometimes came up
+  off-centre. Both now compare mpv's window (`osd-dimensions`) with the screen
+  (`display-width`/`display-height`) and toggle once more if they differ. When it still
+  doesn't fit, `play` says so and the `fullscreen` op returns `ok: false` with both sizes.
+- Hardware finding (2026-12-13, #24): with that first version, 2 of 3 plays still ended at
+  1920x816. A timeline of mpv's window showed why: the window appears at 1920x1080 and
+  labwc shrinks it 0.25 s later, so the check passed in the gap. Now the size must hold for
+  `FIT_STABLE_S` (1 s) before it counts, and a window that already fills the screen isn't
+  toggled. After the change: 4 of 4 plays ended at 1920x1080, `play` took 8-10 s, and in the
+  traced run the window came up full screen with no toggle at all. The Pi's mpv 0.35.1 has
+  `display-width`/`display-height`. The `fullscreen` tool restored a window broken by hand
+  (1920x816 to 1920x1080), and the other new tools all worked against a real film.
+
 - Hardware finding (reboot test): cinemad came back by itself as a user service, but mpv
   missed its 10 s startup window twice during boot before starting. The log now says "no
   IPC socket within 10.0s" instead of an empty "mpv failed:".

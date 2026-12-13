@@ -82,6 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "subtitles": player.subtitles,
         "audio_track": player.audio_track,
         "volume": player.volume,
+        "fullscreen": player.fullscreen,
         "stop": player.stop,
     }
     try:
