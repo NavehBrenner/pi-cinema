@@ -264,15 +264,26 @@ def test_play_reapplies_fullscreen(tmp_path: Path) -> None:
     assert asyncio.run(sets(False)) == 0
 
 
+@pytest.fixture(autouse=True)
+def quick_fit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Above the fake's 0.2 s late shrink, so a fit that doesn't last is still caught.
+    monkeypatch.setattr(player_module, "FIT_STABLE_S", 0.3)
+    monkeypatch.setattr(player_module, "FIT_SETTLE_S", 1.0)
+
+
 @pytest.mark.parametrize(
-    ("ignored", "toggles", "fits"),
-    [(0, 2, True), (1, 4, True), (99, 4, False)],
+    ("ignored", "late_shrink", "toggles", "fits"),
+    [
+        (0, 0, 2, True),  # opens small (2026-12-12): one toggle fixes it
+        (1, 0, 4, True),  # the first toggle is lost: a second one fixes it
+        (99, 0, 4, False),  # never fits: play says so
+        (0, 0.2, 2, True),  # opens full screen, then shrinks 0.2 s later (2026-12-13)
+        (0, 60, 0, True),  # opens full screen and stays: nothing to toggle
+    ],
 )
 def test_play_checks_the_picture_fills_the_screen(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignored: int, toggles: int, fits: bool
+    tmp_path: Path, ignored: int, late_shrink: float, toggles: int, fits: bool
 ) -> None:
-    # Found on the Pi (#24): even after the toggle, the film sometimes stayed 1916x820.
-    monkeypatch.setattr(player_module, "FIT_SETTLE_S", 0.3)
 
     async def go() -> None:
         choices = ChoiceTable()
@@ -281,6 +292,7 @@ def test_play_checks_the_picture_fills_the_screen(
         await mpv.start()
         try:
             await mpv.command("set_property", "ignore-fullscreen", ignored)
+            await mpv.command("set_property", "late-shrink", late_shrink)
             reply = await Player(mpv, choices, LANGS, no_subtitles).play({"choice_id": choice_id})
             assert reply.ok
             assert await mpv.get("fullscreen-sets") == toggles
@@ -293,9 +305,7 @@ def test_play_checks_the_picture_fills_the_screen(
     asyncio.run(go())
 
 
-def test_fullscreen_op(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(player_module, "FIT_SETTLE_S", 0.3)
-
+def test_fullscreen_op(tmp_path: Path) -> None:
     async def scenario(mpv: Mpv, p: Player) -> None:
         with pytest.raises(Refused, match="nothing is playing"):
             await p.fullscreen({})
@@ -317,9 +327,11 @@ def test_fullscreen_op(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         # An mpv without display-width/height (older builds): re-applied, not checked.
         await mpv.command("set_property", "ignore-fullscreen", 0)
         await mpv.command("set_property", "display-width", None)
+        sets = await mpv.get("fullscreen-sets")
         unknown = await p.fullscreen({})
         assert unknown.ok and "couldn't check" in unknown.message
         assert unknown.data == {"fits": None, "window": "1920x1080"}
+        assert await mpv.get("fullscreen-sets") == int(str(sets)) + 2  # toggled once anyway
 
     run(tmp_path, scenario)
 

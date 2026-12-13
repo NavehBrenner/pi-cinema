@@ -51,6 +51,9 @@ class Fake:
             "fullscreen": "--fs" in argv,
             "fullscreen-sets": 0,  # fake-only: how often fullscreen was set (labwc fix)
             "ignore-fullscreen": 0,  # fake-only: labwc ignores this many fullscreen=true sets
+            # fake-only: the window opens full screen, then labwc shrinks it this many seconds
+            # later (the Pi on 2026-12-13); 0 opens it at WINDOW straight away
+            "late-shrink": 0,
             "display-width": SCREEN["w"],
             "display-height": SCREEN["h"],
         }
@@ -64,6 +67,10 @@ class Fake:
             self.props["ignore-fullscreen"] = ignore - 1
             return
         self.props["osd-dimensions"] = dict(SCREEN if fullscreen else WINDOW)
+
+    def shrink(self) -> None:
+        if self.props["osd-dimensions"] is not None:
+            self.props["osd-dimensions"] = dict(WINDOW)
 
     def track_list(self) -> list[dict[str, object]]:
         sel = {"sub": self.props["sid"], "audio": self.props["aid"]}
@@ -110,6 +117,10 @@ class Fake:
                     "osd-dimensions": dict(WINDOW),
                 }
             )
+            shrink = float(str(self.props["late-shrink"]))
+            if shrink:
+                self.props["osd-dimensions"] = dict(SCREEN)
+                asyncio.get_running_loop().call_later(shrink, self.shrink)
             self.props.update(sid=self.pick("sub"), aid=self.pick("audio"))
             return "success", None
         if name == "seek" and args[1:] == ["absolute"]:

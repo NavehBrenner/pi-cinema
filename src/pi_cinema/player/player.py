@@ -51,9 +51,11 @@ FindSubtitles = Callable[[Choice], Awaitable[list[tuple[str, str]]]]
 # How long play waits for mpv to open a stream before answering "still loading".
 LOAD_TIMEOUT_S = 30.0
 LOAD_POLL_S = 0.25
-# Fitting the window to the screen: how long labwc gets to resize after a toggle, how many
-# toggles before giving up, and the `fullscreen` op's own bound for the window to exist.
-FIT_SETTLE_S = 2.0
+# Fitting the window to the screen: how long a size must hold before it counts, the most
+# time labwc gets to settle, how many toggles before giving up, and the `fullscreen` op's
+# own bound for the window to exist.
+FIT_STABLE_S = 1.0
+FIT_SETTLE_S = 3.0
 FIT_ATTEMPTS = 2
 FIT_TIMEOUT_S = 10.0
 NOT_FITTED = "the picture may not fill the screen; `fullscreen` can fix it"
@@ -154,26 +156,41 @@ class Player:
     async def _fit_screen(self, deadline: float) -> JSONObject:
         """Make mpv's window fill the screen, and say whether it does.
 
-        labwc ignores --fs on the window mpv opens out of --idle (it was 1916x820,
-        off-centre, found on the Pi), so fullscreen is toggled off and on once the window
-        exists (vo-configured; `duration` comes earlier and is too soon). It still missed
-        sometimes (#24), so the result is checked against the screen and retried once.
+        labwc doesn't reliably honour --fs on the window mpv opens out of --idle (found on
+        the Pi). Timeline from 2026-12-13: the window appears at 1920x1080 once
+        vo-configured is true, and 0.25 s later labwc shrinks it to the film's own size
+        (1920x816). A check in that gap saw a fit that didn't last, and a toggle in it was
+        lost. So the size is only judged once it has held for FIT_STABLE_S. If it already
+        fills the screen nothing is toggled. Otherwise fullscreen is toggled off and on, and
+        the settled result is checked again, up to FIT_ATTEMPTS times. Without a screen size
+        (an mpv lacking display-width) it is toggled once, unchecked.
         ponytail: a labwc windowRule for mpv might make all of this unnecessary.
         """
         loop = asyncio.get_running_loop()
         while await self._mpv.get("vo-configured") is not True and loop.time() < deadline:
             await asyncio.sleep(LOAD_POLL_S)
-        screen: JSONObject = {"fits": None}
+        screen = await self._settled_screen()
         for _ in range(FIT_ATTEMPTS):
+            if screen["fits"] is True:
+                break
             await self._mpv.command("set_property", "fullscreen", False)
             await self._mpv.command("set_property", "fullscreen", True)
-            settle = loop.time() + FIT_SETTLE_S
-            screen = await self._screen()
-            while screen["fits"] is False and loop.time() < settle:
-                await asyncio.sleep(LOAD_POLL_S)
-                screen = await self._screen()
-            if screen["fits"] is not False:
-                break
+            screen = await self._settled_screen()
+            if screen["fits"] is None:
+                break  # no screen size to check against: re-applied once, as before
+        return screen
+
+    async def _settled_screen(self) -> JSONObject:
+        """`_screen` once it has stayed the same for FIT_STABLE_S, or after FIT_SETTLE_S."""
+        loop = asyncio.get_running_loop()
+        until = loop.time() + FIT_SETTLE_S
+        screen = await self._screen()
+        since = loop.time()
+        while loop.time() < until and loop.time() - since < FIT_STABLE_S:
+            await asyncio.sleep(LOAD_POLL_S)
+            latest = await self._screen()
+            if latest != screen:
+                screen, since = latest, loop.time()
         return screen
 
     async def fullscreen(self, args: Mapping[str, object]) -> Response:
