@@ -12,6 +12,7 @@ missing, mistyped, unknown or out of range raises ConfigError, and cinemad refus
 
 from __future__ import annotations
 
+import re
 import stat
 import tomllib
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Literal, TypeVar, cast
 
 T = TypeVar("T")
+_MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 Backend = Literal["pjlink", "cec", "null"]
 BACKENDS: tuple[Backend, ...] = ("pjlink", "cec", "null")
 
@@ -34,6 +36,9 @@ class PlayerConfig:
     audio_langs: tuple[str, ...] = ("en", "he")
     hwdec: str = "auto"
     fullscreen: bool = True
+    # An already-paired Bluetooth speaker (SPEC §2.1). "" = sound always on HDMI.
+    speaker: str = ""
+    speaker_volume: float = 0.55
 
 
 @dataclass(frozen=True)
@@ -147,6 +152,20 @@ def load_config(directory: Path) -> Config:
         hwdec=p.text("hwdec", d.hwdec),
         fullscreen=p.get(
             "fullscreen", d.fullscreen, lambda v: isinstance(v, bool), "true or false"
+        ),
+        speaker=p.get(
+            "speaker",
+            d.speaker,
+            lambda v: isinstance(v, str) and _MAC.fullmatch(v) is not None,
+            "a Bluetooth address like 28:FA:19:A6:D1:09",
+        ),
+        speaker_volume=float(
+            p.get(
+                "speaker_volume",
+                d.speaker_volume,
+                lambda v: _positive(v) and float(str(v)) <= 1,
+                "a number from 0 to 1",
+            )
         ),
     )
     p.done()

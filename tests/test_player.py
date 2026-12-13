@@ -14,6 +14,7 @@ import pytest
 from pi_cinema.daemon.config import PlayerConfig
 from pi_cinema.player.mpv import Mpv, MpvError, expand_langs
 from pi_cinema.player.player import Player
+from pi_cinema.player.speaker import Speaker
 from pi_cinema.protocol import JSONObject, Refused, Response
 from pi_cinema.state import Choice, ChoiceTable
 
@@ -260,6 +261,29 @@ def test_play_reapplies_fullscreen(tmp_path: Path) -> None:
 
     assert asyncio.run(sets(True)) == 2
     assert asyncio.run(sets(False)) == 0
+
+
+def test_play_reports_the_speaker(tmp_path: Path) -> None:
+    class Ready(Speaker):
+        async def prepare(self) -> str:
+            return "sound on the speaker"
+
+    choices = ChoiceTable()
+    choice_id = choices.add(Choice(URL, "Reservoir Dogs", "1080p", "Example"))
+
+    async def go() -> Response:
+        mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE)
+        await mpv.start()
+        try:
+            p = Player(mpv, choices, LANGS, no_subtitles, Ready("", 0.0))
+            return await p.play({"choice_id": choice_id})
+        finally:
+            await mpv.close()
+
+    played = asyncio.run(go())
+    assert played.message.startswith(
+        "playing Reservoir Dogs (1080p, from Example); sound on the speaker"
+    )
 
 
 def play_with(

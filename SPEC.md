@@ -63,12 +63,23 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
   the film. The cinema display must run no panel or notification source: a kiosk-style
   session. The agent is never expected to close dialogs.
 - **Audio.** Audio goes through the desktop session's PipeWire. The speaker is paired once
-  by the owner (it needs a button press on the speaker anyway). cinemad only connects an
-  already-paired, trusted speaker named in config, and falls back to HDMI. **No agent
+  by the owner (it needs a button press on the speaker anyway). On `play`, in parallel with
+  opening the stream, cinemad connects the speaker named in config if it isn't already
+  (it also reconnects by itself when switched on), waits for PipeWire to switch to it, and
+  unmutes it or sets `speaker_volume` when its sink is at 0 (the JBL came back at 0). The
+  `play` message says where the sound is; a speaker that's off means HDMI. **No agent
   tool pairs devices**, so a chat message can't bond something nearby to the Pi.
 - **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
   The right value depends on the release and the subtitle file (+1200 ms on the first film),
   so it stays a tool and not config.
+- **Service (test deploy).** cinemad runs as a systemd *user* service of the desktop user
+  (`deploy/systemd/pi-cinema.service`), from the root-owned `/opt/pi-cinema`, with
+  `NoNewPrivileges=yes` because that user has sudo. A user service gets the Wayland
+  display and PipeWire for free. The separate `cinema` user of §3 waits on Q7.
+- **mpv at boot.** Right after a reboot mpv missed its 10 s startup window twice and came
+  up on the third try, about 25 s after cinemad. cinemad's restart loop covers it. If it
+  gets worse, raise `STARTUP_TIMEOUT_S` rather than ordering the unit after the desktop
+  (labwc isn't a systemd unit here).
 - **Addons can be very slow.** The owner's main addon takes about a minute on a title's
   first request and 15–25 s once warm (§6.2).
 
@@ -423,6 +434,8 @@ subtitle_langs = ["he", "en"]
 audio_langs    = ["en", "he"]
 hwdec          = "auto"          # M0 confirms
 fullscreen     = true
+speaker        = "28:FA:19:A6:D1:09"  # optional: an already-paired Bluetooth speaker
+speaker_volume = 0.55            # set when its sink comes back at 0 (§2.1)
 
 [projector]
 backend        = "pjlink"        # pjlink | cec | null
@@ -490,4 +503,4 @@ works for family members writing in Hebrew, stats in `status`.
 | Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
 | Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
 | Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in hearth can express either) | Family use |
-| Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11 |
+| Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11. Until then: a user unit for uid 1000 with `NoNewPrivileges` (§2.1) |

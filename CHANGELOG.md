@@ -4,6 +4,22 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Hardware finding (reboot test): cinemad came back by itself as a user service, but mpv
+  missed its 10 s startup window twice during boot before starting. The log now says "no
+  IPC socket within 10.0s" instead of an empty "mpv failed:".
+- Bluetooth speaker on `play` (#25, **untested on the Pi**: merged before the owner's
+  speaker test; `speaker` isn't set in the Pi's config yet): `[player] speaker` (an already-paired address) and
+  `speaker_volume`. In parallel with opening the stream, `play` connects the speaker if it
+  isn't connected, waits for PipeWire to make it the output, and fixes a sink at volume 0
+  or muted (found on the Pi: the JBL reconnected at 0). The message says where the sound
+  is: "sound on the speaker", or "sound on the projector: the speaker isn't on". It never
+  pairs.
+- cinemad survives a reboot (#11, first slice): `deploy/systemd/pi-cinema.service`, a
+  systemd user service for the desktop user, running from `/opt/pi-cinema` with
+  `NoNewPrivileges=yes`; install notes in `deploy/README.md`. cinemad now stops mpv on
+  SIGTERM/Ctrl-C, and refuses to start while another cinemad is live on the control
+  socket (a stale one is still replaced). Both were found on the Pi: two cinemads ran at
+  once and the family's `stop` reached the wrong one.
 - cinema-mcp `stop` tool (cinemad's `stop` op), so the family can end a film. The rest of
   #24 (pause, resume, status, volume, episodes, audio_track) is still to come.
 - Slow addons (#26, option 0): `request_timeout_s` (config, 240 s on the Pi) bounds each

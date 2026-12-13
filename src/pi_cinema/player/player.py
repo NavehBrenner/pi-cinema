@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TypeVar
 
 from pi_cinema.player.mpv import LANG_ALIASES, Mpv
+from pi_cinema.player.speaker import Speaker
 from pi_cinema.protocol import (
     JSON,
     MAX_LABEL_CHARS,
@@ -59,11 +60,13 @@ class Player:
         choices: ChoiceTable,
         subtitle_langs: Sequence[str],
         find_subtitles: FindSubtitles,
+        speaker: Speaker | None = None,
     ) -> None:
         self._mpv = mpv
         self._choices = choices
         self._subtitle_langs = subtitle_langs
         self._find_subtitles = find_subtitles
+        self._speaker = speaker or Speaker("", 0.0)
 
     async def play(self, args: Mapping[str, object]) -> Response:
         # ponytail: `resume` is accepted and ignored until resume points land (M6, #14);
@@ -73,6 +76,8 @@ class Player:
         if choice is None:
             raise Refused("that choice has expired or doesn't exist; ask for streams again")
         subtitles = asyncio.ensure_future(self._find_subtitles(choice))
+        # In parallel with opening the stream: a speaker that's off doesn't hold up the film.
+        sound = asyncio.ensure_future(self._speaker.prepare())
         await self._mpv.command("set_property", "force-media-title", choice.title)
         await self._mpv.command("loadfile", choice.url, "replace")
         playing = f"playing {choice.title} ({choice.label}, from {choice.addon})"
@@ -90,6 +95,8 @@ class Player:
                 subtitles.cancel()
                 return Response(True, f"{playing}; still loading", data)
             await asyncio.sleep(LOAD_POLL_S)
+        if clause := await sound:
+            playing += f"; {clause}"
         if await self._mpv.get("fullscreen") is True:
             # ponytail: labwc ignores --fs on the window mpv opens out of --idle, so it's
             # re-applied once the window exists (vo-configured; `duration` comes earlier and

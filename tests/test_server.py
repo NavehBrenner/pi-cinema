@@ -1,14 +1,18 @@
 import asyncio
 import json
 import logging
+import os
+import signal
 import stat
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from pi_cinema.daemon.__main__ import main
-from pi_cinema.daemon.server import Handler, RedactingFormatter, dispatch, serve
+from pi_cinema.daemon.server import AlreadyServing, Handler, RedactingFormatter, dispatch, serve
 from pi_cinema.protocol import Response
 
 
@@ -85,3 +89,50 @@ def test_socket_round_trip(tmp_path: Path) -> None:
 
 def test_main_refuses_bad_config(tmp_path: Path) -> None:
     assert main(["--config-dir", str(tmp_path), "--socket", str(tmp_path / "s")]) == 2
+
+
+def test_a_second_server_refuses_a_live_socket(tmp_path: Path) -> None:
+    sock = tmp_path / "c.sock"
+
+    async def go() -> None:
+        async with await serve(sock, HANDLERS):
+            with pytest.raises(AlreadyServing):
+                await serve(sock, HANDLERS)
+            assert sock.exists()  # the live one is untouched
+
+    asyncio.run(go())
+
+
+def test_sigterm_takes_mpv_down(tmp_path: Path) -> None:
+    """Found on the Pi (#11): a stopped cinemad used to leave its mpv playing."""
+    bin_dir, conf = tmp_path / "bin", tmp_path / "conf"
+    bin_dir.mkdir()
+    conf.mkdir()
+    fake = Path(__file__).parent / "fakes" / "fake_mpv.py"
+    (bin_dir / "mpv").write_text(f'#!/bin/sh\nexec {sys.executable} {fake} "$@"\n')
+    (bin_dir / "mpv").chmod(0o755)
+    (conf / "config.toml").write_text("")
+    (conf / "addons.toml").write_text("addons = []\n")
+    (conf / "addons.toml").chmod(0o600)
+    sock, mpv_sock = tmp_path / "c.sock", tmp_path / "mpv.sock"
+    argv = ["--config-dir", str(conf), "--socket", str(sock), "--socket-group", ""]
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    daemon = subprocess.Popen(
+        [sys.executable, "-m", "pi_cinema.daemon", *argv, "--mpv-socket", str(mpv_sock)],
+        env=env,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not (sock.exists() and mpv_sock.exists()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert sock.exists() and mpv_sock.exists()
+        mpv_pids = subprocess.run(
+            ["pgrep", "-P", str(daemon.pid)], capture_output=True, text=True
+        ).stdout.split()
+        assert len(mpv_pids) == 1
+        daemon.send_signal(signal.SIGTERM)
+        assert daemon.wait(10) == 0
+        time.sleep(0.2)
+        assert subprocess.run(["kill", "-0", mpv_pids[0]], capture_output=True).returncode != 0
+    finally:
+        daemon.kill()

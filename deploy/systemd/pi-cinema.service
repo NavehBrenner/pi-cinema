@@ -1,0 +1,36 @@
+# cinemad as a systemd *user* service for the desktop user (uid 1000 on the Pi).
+#
+# Why a user unit (SPEC §2.1, Q7): mpv draws on that user's labwc Wayland session and plays
+# through its PipeWire, both of which a user service gets for free. A separate `cinema`
+# user needs those sockets shared with it; that's the open part of #11.
+#
+# Install: deploy/README.md.
+
+[Unit]
+Description=pi-cinema playback daemon (cinemad)
+Documentation=https://github.com/NavehBrenner/pi-cinema/blob/main/SPEC.md
+After=pipewire.service wireplumber.service
+
+[Service]
+# labwc on Pi OS doesn't start graphical-session.target, so this hangs off default.target
+# (started at boot through lingering) and names the display itself. mpv only connects to
+# it when a film loads, long after the desktop is up.
+Environment=WAYLAND_DISPLAY=wayland-0
+# mpv's IPC socket can run programs: it lives in a 0700 dir only this user can reach,
+# never in the group-shared /run/pi-cinema (SPEC §3). %t is /run/user/<uid>.
+RuntimeDirectory=pi-cinema-mpv
+RuntimeDirectoryMode=0700
+ExecStart=/opt/pi-cinema/.venv/bin/cinemad \
+    --config-dir %h/.config/pi-cinema \
+    --socket /run/pi-cinema/control.sock \
+    --socket-group pi-cinema \
+    --mpv-socket %t/pi-cinema-mpv/mpv.sock
+Restart=on-failure
+RestartSec=5
+# This user has passwordless sudo. Nothing cinemad or mpv starts can gain privileges
+# (no sudo, no setuid), so a compromised mpv socket or stream decoder stays this user.
+NoNewPrivileges=yes
+# Default KillMode=control-group: stopping the unit stops mpv with it (#11). Keep it.
+
+[Install]
+WantedBy=default.target

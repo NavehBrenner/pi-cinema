@@ -16,6 +16,8 @@ FULL = """
 subtitle_langs = ["he", "en"]
 hwdec = "auto"
 fullscreen = false
+speaker = "28:FA:19:A6:D1:09"
+speaker_volume = 0.4
 
 [projector]
 backend = "pjlink"
@@ -48,7 +50,9 @@ def test_full_config(tmp_path: Path) -> None:
     setup(tmp_path, FULL, 'addons = ["https://addon.example/KEY/"]')
     write(tmp_path, "projector.toml", 'password = "pw"')
     c = load_config(tmp_path)
-    assert c.player == PlayerConfig(fullscreen=False)
+    assert c.player == PlayerConfig(
+        fullscreen=False, speaker="28:FA:19:A6:D1:09", speaker_volume=0.4
+    )
     assert c.projector == ProjectorConfig(
         backend="pjlink", host="192.0.2.50", auto_off_min=20, password="pw"
     )
@@ -71,6 +75,8 @@ def test_full_config(tmp_path: Path) -> None:
         ('[projector]\nbackend = "hdmi"', "addons = []", "one of"),
         ("[projector]\nauto_off_min = 0", "addons = []", "positive integer"),
         ("[catalog]\nstream_timeout_s = true", "addons = []", "positive number"),
+        ('[player]\nspeaker = "JBL"', "addons = []", "Bluetooth address"),
+        ("[player]\nspeaker_volume = 2", "addons = []", "from 0 to 1"),
         ('[catalog]\nsearch_addon = "http://x"', "addons = []", "https://"),
         ('[projector]\nbackend = "pjlink"', "addons = []", "needs 'host'"),
         ("not toml [", "addons = []", "config.toml"),
