@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 
 from pi_cinema.daemon.config import PlayerConfig
+from pi_cinema.player import player as player_module
 from pi_cinema.player.mpv import Mpv, MpvError, expand_langs
-from pi_cinema.player.player import Player
+from pi_cinema.player.player import NOT_FITTED, Player
 from pi_cinema.player.speaker import Speaker
 from pi_cinema.protocol import JSONObject, Refused, Response
 from pi_cinema.state import Choice, ChoiceTable
@@ -261,6 +262,66 @@ def test_play_reapplies_fullscreen(tmp_path: Path) -> None:
 
     assert asyncio.run(sets(True)) == 2
     assert asyncio.run(sets(False)) == 0
+
+
+@pytest.mark.parametrize(
+    ("ignored", "toggles", "fits"),
+    [(0, 2, True), (1, 4, True), (99, 4, False)],
+)
+def test_play_checks_the_picture_fills_the_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignored: int, toggles: int, fits: bool
+) -> None:
+    # Found on the Pi (#24): even after the toggle, the film sometimes stayed 1916x820.
+    monkeypatch.setattr(player_module, "FIT_SETTLE_S", 0.3)
+
+    async def go() -> None:
+        choices = ChoiceTable()
+        choice_id = choices.add(Choice(URL, "Reservoir Dogs", "1080p", "Example"))
+        mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE)
+        await mpv.start()
+        try:
+            await mpv.command("set_property", "ignore-fullscreen", ignored)
+            reply = await Player(mpv, choices, LANGS, no_subtitles).play({"choice_id": choice_id})
+            assert reply.ok
+            assert await mpv.get("fullscreen-sets") == toggles
+            assert (NOT_FITTED in reply.message) is not fits
+            size = await mpv.get("osd-dimensions")
+            assert size == ({"w": 1920, "h": 1080} if fits else {"w": 1916, "h": 820})
+        finally:
+            await mpv.close()
+
+    asyncio.run(go())
+
+
+def test_fullscreen_op(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(player_module, "FIT_SETTLE_S", 0.3)
+
+    async def scenario(mpv: Mpv, p: Player) -> None:
+        with pytest.raises(Refused, match="nothing is playing"):
+            await p.fullscreen({})
+        await load(mpv)  # labwc left the window at 1916x820
+        assert await p.fullscreen({}) == Response(
+            True,
+            "full screen (1920x1080)",
+            {"fits": True, "window": "1920x1080", "screen": "1920x1080"},
+        )
+
+        await mpv.command("set_property", "ignore-fullscreen", 99)
+        await mpv.command("set_property", "fullscreen", False)
+        stuck = await p.fullscreen({})
+        assert not stuck.ok
+        assert (
+            stuck.message == "still not full screen: the picture is 1916x820 on a 1920x1080 screen"
+        )
+
+        # An mpv without display-width/height (older builds): re-applied, not checked.
+        await mpv.command("set_property", "ignore-fullscreen", 0)
+        await mpv.command("set_property", "display-width", None)
+        unknown = await p.fullscreen({})
+        assert unknown.ok and "couldn't check" in unknown.message
+        assert unknown.data == {"fits": None, "window": "1920x1080"}
+
+    run(tmp_path, scenario)
 
 
 def test_play_reports_the_speaker(tmp_path: Path) -> None:

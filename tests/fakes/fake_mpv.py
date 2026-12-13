@@ -27,7 +27,11 @@ IDLE: dict[str, object] = {
     "sid": False,
     "aid": False,
     "vo-configured": False,
+    "osd-dimensions": None,
 }
+# labwc gives the window mpv opens out of --idle this size, ignoring --fs (found on the Pi).
+WINDOW = {"w": 1916, "h": 820}
+SCREEN = {"w": 1920, "h": 1080}
 
 
 class Fake:
@@ -46,8 +50,20 @@ class Fake:
             "force-media-title": "",
             "fullscreen": "--fs" in argv,
             "fullscreen-sets": 0,  # fake-only: how often fullscreen was set (labwc fix)
+            "ignore-fullscreen": 0,  # fake-only: labwc ignores this many fullscreen=true sets
+            "display-width": SCREEN["w"],
+            "display-height": SCREEN["h"],
         }
         self.tracks: list[dict[str, object]] = []
+
+    def resize(self, fullscreen: bool) -> None:
+        if self.props["osd-dimensions"] is None:
+            return  # no window yet
+        ignore = int(str(self.props["ignore-fullscreen"]))
+        if fullscreen and ignore:
+            self.props["ignore-fullscreen"] = ignore - 1
+            return
+        self.props["osd-dimensions"] = dict(SCREEN if fullscreen else WINDOW)
 
     def track_list(self) -> list[dict[str, object]]:
         sel = {"sub": self.props["sid"], "audio": self.props["aid"]}
@@ -76,6 +92,7 @@ class Fake:
                 value = False
             if key == "fullscreen":
                 self.props["fullscreen-sets"] = int(str(self.props["fullscreen-sets"])) + 1
+                self.resize(value is True)
             self.props[key] = value
             return "success", None
         if name == "loadfile" and "unopenable" in str(args[0]):
@@ -90,6 +107,7 @@ class Fake:
                     "time-pos": 0.0,
                     "media-title": title,
                     "vo-configured": True,
+                    "osd-dimensions": dict(WINDOW),
                 }
             )
             self.props.update(sid=self.pick("sub"), aid=self.pick("audio"))

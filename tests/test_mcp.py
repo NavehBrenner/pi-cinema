@@ -14,6 +14,23 @@ from pi_cinema.mcp import __main__ as cinema_mcp
 from pi_cinema.protocol import BAD_REPLY, NOT_RUNNING, TIMED_OUT, Response
 
 Sent = list[tuple[str, dict[str, object]]]
+# Tool name = cinemad op name, for every tool. True = read-only.
+TOOLS = {
+    "search": True,
+    "episodes": True,
+    "streams": True,
+    "play": False,
+    "status": True,
+    "pause": False,
+    "resume": False,
+    "seek": False,
+    "subtitles": False,
+    "audio_track": False,
+    "volume": False,
+    "fullscreen": False,
+    "stop": False,
+}
+TOOL_NAMES = tuple(TOOLS)
 
 
 def stubs(sent: Sent, response: Response) -> dict[str, Handler]:
@@ -24,7 +41,7 @@ def stubs(sent: Sent, response: Response) -> dict[str, Handler]:
 
         return h
 
-    return {op: handler(op) for op in ("search", "streams", "play", "seek", "subtitles", "stop")}
+    return {op: handler(op) for op in TOOL_NAMES}
 
 
 async def call_tool(
@@ -75,6 +92,16 @@ def run(sock: Path, tool: str, args: dict[str, object], response: Response) -> t
         ("subtitles", {"action": "set", "lang": "he"}, {"action": "set", "lang": "he"}),
         ("subtitles", {"action": "delay", "delay_ms": -500}, {"action": "delay", "delay_ms": -500}),
         ("stop", {}, {}),
+        ("episodes", {"title_id": "tt2", "season": 2}, {"title_id": "tt2", "season": 2}),
+        ("status", {}, {}),
+        ("pause", {}, {}),
+        ("resume", {}, {}),
+        ("volume", {"level": 0}, {"level": 0}),
+        ("volume", {"level": 100}, {"level": 100}),
+        ("audio_track", {"action": "list"}, {"action": "list"}),
+        ("audio_track", {"action": "set", "lang": "en"}, {"action": "set", "lang": "en"}),
+        ("audio_track", {"action": "set", "track_id": 2}, {"action": "set", "track_id": 2}),
+        ("fullscreen", {}, {}),
     ],
 )
 def test_sends_op_and_args_with_defaults(
@@ -148,6 +175,14 @@ def test_bad_reply(sock: Path) -> None:
         ("search", {"query": ""}),
         ("search", {"query": "x" * 101}),
         ("search", {"query": "dune", "kind": "anime"}),
+        ("episodes", {"title_id": "tt1"}),
+        ("episodes", {"title_id": "x", "season": 1}),
+        ("volume", {"level": 101}),
+        ("volume", {"level": -1}),
+        ("volume", {}),
+        ("audio_track", {"action": "delay"}),
+        ("audio_track", {"action": "set", "lang": "en; rm"}),
+        ("audio_track", {"action": "set", "track_id": -1}),
     ],
 )
 def test_bad_args_are_rejected_before_sending(
@@ -165,11 +200,4 @@ def test_lists_exactly_the_tools(sock: Path) -> None:
         assert all(t.description and "\n" not in t.description for t in tools)
         return {t.name: t.annotations.read_only_hint if t.annotations else None for t in tools}
 
-    assert asyncio.run(go()) == {
-        "search": True,
-        "streams": True,
-        "play": False,
-        "seek": False,
-        "subtitles": False,
-        "stop": False,
-    }
+    assert asyncio.run(go()) == TOOLS

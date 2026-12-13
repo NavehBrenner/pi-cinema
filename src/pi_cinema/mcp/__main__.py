@@ -22,7 +22,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from pi_cinema.catalog.catalog import MAX_QUERY_CHARS
-from pi_cinema.player.player import MAX_SUB_DELAY_MS
+from pi_cinema.player.player import MAX_SUB_DELAY_MS, MAX_VOLUME
 from pi_cinema.protocol import JSONObject, call
 
 # Covers `play` today (~40 s) and after the projector warm-up lands (#9, +60 s).
@@ -113,7 +113,69 @@ async def stop() -> dict[str, object]:
     return await call(SOCKET, "stop", {}, CALL_TIMEOUT_S)
 
 
-# ⚠️ Sign of mpv's `sub-delay` (positive = later) is assumed, not yet checked on the Pi.
+async def episodes(
+    title_id: Annotated[str, Field(pattern=r"^tt\d{1,10}$")],
+    season: Annotated[int, Field(ge=0, le=MAX_SEASON_OR_EPISODE)],
+) -> dict[str, object]:
+    """List the episodes of one season of a series, as `{episode, name}`. `title_id` comes
+    from `search` with `kind: "series"`. You don't need this to play a numbered episode
+    ("season 2 episode 3" goes straight to `streams`); use it when the user names an episode
+    by its title, or asks what's in a season.
+    """
+    return await call(SOCKET, "episodes", {"title_id": title_id, "season": season}, CALL_TIMEOUT_S)
+
+
+async def status() -> dict[str, object]:
+    """What the projector is doing now: `state` (idle, loading, playing or paused), the
+    title, `position_s` and `duration_s`, `volume`, and the selected `subtitle` and `audio`
+    tracks. Use it for "what's playing?" or "how long is left?", and before acting when
+    you're unsure whether anything is playing.
+    """
+    return await call(SOCKET, "status", {}, CALL_TIMEOUT_S)
+
+
+async def pause() -> dict[str, object]:
+    """Pause the film that's playing. `resume` continues it from the same spot."""
+    return await call(SOCKET, "pause", {}, CALL_TIMEOUT_S)
+
+
+async def resume() -> dict[str, object]:
+    """Continue a paused film from where it stopped. This is not for starting a film again
+    after `stop`; that needs `streams` and `play`.
+    """
+    return await call(SOCKET, "resume", {}, CALL_TIMEOUT_S)
+
+
+async def volume(level: Annotated[int, Field(ge=0, le=MAX_VOLUME)]) -> dict[str, object]:
+    """Set the film's volume, 0–100 (100 is the normal level, and where every film starts).
+    The value is absolute: for "a bit louder" or "quieter", read the current `volume` from
+    `status` and change it by about 10.
+    """
+    return await call(SOCKET, "volume", {"level": level}, CALL_TIMEOUT_S)
+
+
+async def audio_track(
+    action: Literal["list", "set"],
+    lang: Annotated[str, Field(pattern=r"^[A-Za-z]{2,3}$")] | None = None,
+    track_id: Annotated[int, Field(ge=0)] | None = None,
+) -> dict[str, object]:
+    """Choose the spoken language on releases that have several. `list` shows the audio
+    tracks. `set` picks one by language code (`en`, `he`, …) or by `track_id` from `list`.
+    Use it when the film is playing in the wrong language (some releases default to a dub).
+    """
+    args: JSONObject = {"action": action, "lang": lang, "track_id": track_id}
+    return await call(SOCKET, "audio_track", args, CALL_TIMEOUT_S)
+
+
+async def fullscreen() -> dict[str, object]:
+    """Make the picture fill the projector screen again. `play` already does this, but
+    sometimes the film comes up small or off-centre. Use this when the user says so, or when
+    `play`'s message says the picture may not fill the screen. If it still doesn't fit, say
+    so; don't call it in a loop.
+    """
+    return await call(SOCKET, "fullscreen", {}, CALL_TIMEOUT_S)
+
+
 async def subtitles(
     action: Literal["list", "set", "off", "delay"],
     lang: Annotated[str, Field(pattern=r"^[A-Za-z]{2,3}$")] | None = None,
@@ -133,10 +195,17 @@ async def subtitles(
 # Each tool's docstring is its description for the model.
 TOOLS = (
     (search, READS),
+    (episodes, READS),
     (streams, READS),
     (play, ACTS),
+    (status, READS),
+    (pause, ACTS),
+    (resume, ACTS),
     (seek, ACTS),
     (subtitles, ACTS),
+    (audio_track, ACTS),
+    (volume, ACTS),
+    (fullscreen, ACTS),
     (stop, ACTS),
 )
 

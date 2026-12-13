@@ -189,7 +189,62 @@ No resume point yet (#14).
 > Stop the film that's playing and clear the screen. Use it when the user says stop, turn it
 > off, or we're done. To pick up later they'll need to ask for the film again.
 
-### 4.7 Server instructions
+### 4.7 The rest of the tool set (#24)
+
+Each is one cinemad op with the same name. Arguments and bounds are in the signatures, as for
+the first cut.
+
+| Tool | Args | Annotation | Returns |
+|---|---|---|---|
+| `episodes` | `title_id` (`^tt\d{1,10}$`), `season` 0–9999 | read-only | `episodes: [{episode, name}]` |
+| `status` | — | read-only | `state`, `title`, `position_s`, `duration_s`, `volume`, `subtitle`, `audio` |
+| `pause` | — | acts | — |
+| `resume` | — | acts | — |
+| `volume` | `level` 0–`MAX_VOLUME` (100) | acts | `volume` |
+| `audio_track` | `action: "list" \| "set"`, `lang?`, `track_id?` | acts | `tracks`, or the chosen track |
+| `fullscreen` | — | acts | `fits` (true/false/null), `window`, `screen` (e.g. `"1920x1080"`) |
+
+**Descriptions for the model** (the docstrings in `src/pi_cinema/mcp/__main__.py` are the
+source; these are copies):
+
+- `episodes`: List the episodes of one season of a series, as `{episode, name}`. `title_id`
+  comes from `search` with `kind: "series"`. You don't need this to play a numbered episode
+  ("season 2 episode 3" goes straight to `streams`); use it when the user names an episode
+  by its title, or asks what's in a season.
+- `status`: What the projector is doing now: `state` (idle, loading, playing or paused), the
+  title, `position_s` and `duration_s`, `volume`, and the selected `subtitle` and `audio`
+  tracks. Use it for "what's playing?" or "how long is left?", and before acting when you're
+  unsure whether anything is playing.
+- `pause`: Pause the film that's playing. `resume` continues it from the same spot.
+- `resume`: Continue a paused film from where it stopped. This is not for starting a film
+  again after `stop`; that needs `streams` and `play`.
+- `volume`: Set the film's volume, 0–100 (100 is the normal level, and where every film
+  starts). The value is absolute: for "a bit louder" or "quieter", read the current `volume`
+  from `status` and change it by about 10.
+- `audio_track`: Choose the spoken language on releases that have several. `list` shows the
+  audio tracks. `set` picks one by language code (`en`, `he`, …) or by `track_id` from
+  `list`. Use it when the film is playing in the wrong language (some releases default to a
+  dub).
+- `fullscreen`: Make the picture fill the projector screen again. `play` already does this,
+  but sometimes the film comes up small or off-centre. Use this when the user says so, or
+  when `play`'s message says the picture may not fill the screen. If it still doesn't fit,
+  say so; don't call it in a loop.
+
+**`fullscreen` and `play` share one routine** (`Player._fit_screen`). labwc ignores `--fs`
+on the window mpv opens out of `--idle`, so once the window exists (`vo-configured`) it
+toggles fullscreen off and on. It then compares mpv's `osd-dimensions` with
+`display-width`×`display-height`. If they differ after `FIT_SETTLE_S` (2 s) it toggles once
+more (`FIT_ATTEMPTS` = 2). Why: on 2026-12-12 the film sometimes still came up 1916×820 and
+off-centre after the single toggle. If the window still doesn't fit, `play` still succeeds,
+and its message adds "the picture may not fill the screen; `fullscreen` can fix it". The
+`fullscreen` op returns `ok: false` with both sizes. If mpv lacks `display-width`, `fits` is
+`null`: the toggle is done but nothing is checked.
+
+⚠️ **To confirm on the Pi:** that the Pi's mpv has `display-width`/`display-height` (they're
+recent), and that the second toggle actually fixes the miss. A labwc `windowRule` for mpv
+might remove the need for any of this.
+
+### 4.8 Server instructions
 
 The `MCPServer(instructions=…)` string, which OpenClaw shows the agent:
 
@@ -293,7 +348,7 @@ pyproject.toml                   + dependency, + script
   `title_id` of `../x`, `seconds: 99999`, `delay_ms: 20000`, `choice_id: "http://…"`). If
   the SDK validates in-process, test through it; otherwise assert on the generated input
   schema.
-- One smoke test that the server lists exactly the five tools with their names. ⚠️ *Guess:*
+- One smoke test that the server lists exactly the tools (thirteen since #24) with their names. ⚠️ *Guess:*
   whether SDK 2.x has an in-memory client for this. If not, list them from the server
   object.
 
@@ -306,7 +361,7 @@ pyproject.toml                   + dependency, + script
       expected.
 - [ ] CHANGELOG updated. #10 stays open for the remaining tools.
 - [ ] On the Pi (with #11): `openclaw mcp probe cinema` from **inside** the gateway unit lists
-      the five tools (the NVB-101 lesson: not from a login shell).
+      the tools (the NVB-101 lesson: not from a login shell).
 
 ## 11. Decisions already made, don't relitigate
 
