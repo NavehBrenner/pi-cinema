@@ -230,19 +230,21 @@ source; these are copies):
   when `play`'s message says the picture may not fill the screen. If it still doesn't fit,
   say so; don't call it in a loop.
 
-**`fullscreen` and `play` share one routine** (`Player._fit_screen`). labwc ignores `--fs`
-on the window mpv opens out of `--idle`, so once the window exists (`vo-configured`) it
-toggles fullscreen off and on. It then compares mpv's `osd-dimensions` with
-`display-width`×`display-height`. If they differ after `FIT_SETTLE_S` (2 s) it toggles once
-more (`FIT_ATTEMPTS` = 2). Why: on 2026-12-12 the film sometimes still came up 1916×820 and
-off-centre after the single toggle. If the window still doesn't fit, `play` still succeeds,
+**`fullscreen` and `play` share one routine** (`Player._fit_screen`). labwc doesn't
+reliably honour `--fs` on the window mpv opens out of `--idle`. Once the window exists
+(`vo-configured`), the routine compares mpv's `osd-dimensions` with
+`display-width`×`display-height`, but only once the size has held for `FIT_STABLE_S` (1 s,
+bounded by `FIT_SETTLE_S`, 3 s). On 2026-12-13 the window appeared at 1920×1080 and labwc
+shrank it to 1920×816 0.25 s later, so an instant check passed in the gap. If the settled
+window already fits, nothing is toggled. Otherwise it toggles fullscreen off and on and
+checks the settled result again, up to `FIT_ATTEMPTS` (2) times. If the window still doesn't fit, `play` still succeeds,
 and its message adds "the picture may not fill the screen; `fullscreen` can fix it". The
 `fullscreen` op returns `ok: false` with both sizes. If mpv lacks `display-width`, `fits` is
 `null`: the toggle is done but nothing is checked.
 
-⚠️ **To confirm on the Pi:** that the Pi's mpv has `display-width`/`display-height` (they're
-recent), and that the second toggle actually fixes the miss. A labwc `windowRule` for mpv
-might remove the need for any of this.
+✅ **Checked on the Pi (2026-12-13):** mpv 0.35.1 has `display-width`/`display-height`. 4 of 4
+plays ended at 1920×1080. The `fullscreen` tool restored a window broken by hand. A labwc
+`windowRule` for mpv might still remove the need for any of this.
 
 ### 4.8 Server instructions
 
