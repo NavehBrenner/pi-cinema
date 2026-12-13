@@ -7,7 +7,8 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 - Hardware finding (reboot test): cinemad came back by itself as a user service, but mpv
   missed its 10 s startup window twice during boot before starting. The log now says "no
   IPC socket within 10.0s" instead of an empty "mpv failed:".
-- Bluetooth speaker on `play` (#25): `[player] speaker` (an already-paired address) and
+- Bluetooth speaker on `play` (#25, **untested on the Pi**: merged before the owner's
+  speaker test; `speaker` isn't set in the Pi's config yet): `[player] speaker` (an already-paired address) and
   `speaker_volume`. In parallel with opening the stream, `play` connects the speaker if it
   isn't connected, waits for PipeWire to make it the output, and fixes a sink at volume 0
   or muted (found on the Pi: the JBL reconnected at 0). The message says where the sound
