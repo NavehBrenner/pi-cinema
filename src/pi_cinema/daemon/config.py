@@ -53,8 +53,8 @@ class ProjectorConfig:
     backend: Backend = "null"
     host: str = ""
     pi_input: str = "30"
+    # Minutes with nothing happening on screen before the projector is turned off (§7.3).
     auto_off_min: int = 15
-    paused_max_min: int = 120
     password: str = field(default="", repr=False)
 
 
@@ -192,7 +192,6 @@ def load_config(directory: Path) -> Config:
         "an ESC/VP21 source code like 30 or A0",
     )
     auto_off_min = j.count("auto_off_min", e.auto_off_min)
-    paused_max_min = j.count("paused_max_min", e.paused_max_min)
     j.done()
     password = e.password
     if backend == "epson":
@@ -203,9 +202,7 @@ def load_config(directory: Path) -> Config:
             s = _Table(_read(secret_path, secret=True), "", str(secret_path))
             password = s.text("password", e.password)
             s.done()
-    projector = ProjectorConfig(
-        backend, host, pi_input, auto_off_min, paused_max_min, password=password
-    )
+    projector = ProjectorConfig(backend, host, pi_input, auto_off_min, password=password)
 
     c, f = _Table(doc, "catalog", str(path)), CatalogConfig()
     search_addon = _https(c.text("search_addon", f.search_addon), f"{path} [catalog]")

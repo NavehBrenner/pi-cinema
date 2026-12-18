@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TypeVar
 
+from pi_cinema.player.auto_off import AutoOff
 from pi_cinema.player.mpv import LANG_ALIASES, Mpv, MpvError
 from pi_cinema.player.speaker import Speaker
 from pi_cinema.projector.epson import ProjectorError
@@ -84,6 +86,7 @@ class Player:
         find_subtitles: FindSubtitles,
         speaker: Speaker | None = None,
         projector: Projector | None = None,
+        auto_off: AutoOff | None = None,
     ) -> None:
         self._mpv = mpv
         self._choices = choices
@@ -91,9 +94,15 @@ class Player:
         self._find_subtitles = find_subtitles
         self._speaker = speaker or Speaker("", 0.0)
         self._projector = projector or Projector(None, "")
+        self._auto_off = auto_off
         # Turning the projector on for `play` (SPEC §7.2), and why it failed, if it did.
         self._bring_up: asyncio.Future[None] | None = None
         self._projector_problem = ""
+
+    def _touch(self) -> None:
+        """Something changed on screen: the projector's idle count starts over (SPEC §7.3)."""
+        if self._auto_off is not None:
+            self._auto_off.touch()
 
     async def play(self, args: Mapping[str, object]) -> Response:
         # ponytail: `resume` is accepted and ignored until resume points land (M6, #14).
@@ -101,6 +110,7 @@ class Player:
         choice = self._choices.get(_arg(args, "choice_id", str))
         if choice is None:
             raise Refused("that choice has expired or doesn't exist; ask for streams again")
+        self._touch()
         projector = await self._start_projector()
         subtitles = asyncio.ensure_future(self._find_subtitles(choice))
         # In parallel with opening the stream: a speaker that's off doesn't hold up the film.
@@ -178,6 +188,7 @@ class Player:
     async def _bring_up_projector(self, hold: bool) -> None:
         try:
             await self._projector.power_on()
+            self._touch()
             if hold:
                 await self._mpv.command("set_property", "pause", False)
         except (ProjectorError, MpvError) as e:
@@ -221,6 +232,7 @@ class Player:
                         True, f"the projector is on, showing the Pi ({pi}); the film has started"
                     )
                 started = await self._projector.power_on()
+                self._touch()
                 self._projector_problem = ""
                 already = "" if started else "already "
                 return Response(True, f"the projector is {already}on, showing the Pi ({pi})")
@@ -294,6 +306,7 @@ class Player:
         """Re-fit the picture to the screen, for when `play` left it small or off-centre."""
         await self._require_media()
         deadline = asyncio.get_running_loop().time() + FIT_TIMEOUT_S
+        self._touch()
         screen = await self._fit_screen(deadline)
         if screen["fits"] is True:
             return Response(True, f"full screen ({screen['screen']})", screen)
@@ -339,12 +352,30 @@ class Player:
         await self._mpv.command("set_property", prop, match[0].get("id"))
         return Response(True, f"{kind} track set", self._describe(match[0]))
 
+    async def _sleep_clause(self, projector: JSONObject) -> str:
+        """When the projector will turn itself off, or that it did. Adds ``auto_off_in_min``."""
+        if self._auto_off is None:
+            return ""
+        if self._auto_off.note:
+            return f"; {self._auto_off.note}"
+        state = projector.get("projector")
+        try:
+            remaining = await self._auto_off.remaining_s(state if isinstance(state, str) else "")
+        except ProjectorError:
+            return ""
+        if remaining is None:
+            return ""
+        minutes = math.ceil(remaining / 60)
+        projector["auto_off_in_min"] = minutes
+        return f"; the projector turns itself off in {minutes} min unless something happens"
+
     async def status(self, args: Mapping[str, object]) -> Response:
         projector: JSONObject = {}
         if self._projector.present:
             projector["projector"] = await self._projector_state()
         if await self._mpv.get("idle-active") is not False:
-            return Response(True, "nothing is playing", {"state": "idle", **projector})
+            sleep = await self._sleep_clause(projector)
+            return Response(True, f"nothing is playing{sleep}", {"state": "idle", **projector})
         data: JSONObject = dict(projector)
         duration = _number(await self._mpv.get("duration"))
         if duration is None:
@@ -366,20 +397,29 @@ class Player:
                     selected = self._describe(track)
             data[key] = selected
         problem = f"; {self._projector_problem}" if self._projector_problem else ""
+        problem += await self._sleep_clause(projector)
+        data.update(projector)
         return Response(True, f"{data['state']}: {data['title']}{problem}", data)
 
     async def pause(self, args: Mapping[str, object]) -> Response:
         await self._require_media()
+        self._touch()
         await self._mpv.command("set_property", "pause", True)
         return Response(True, "paused")
 
     async def resume(self, args: Mapping[str, object]) -> Response:
+        """Continue the film. If auto-off turned the projector off, turn it back on first."""
         await self._require_media()
+        self._touch()
+        projector = await self._start_projector()
+        if projector == WARMING:
+            return Response(True, WARMING)
         await self._mpv.command("set_property", "pause", False)
-        return Response(True, "playing")
+        return Response(True, f"playing; {projector}" if projector else "playing")
 
     async def stop(self, args: Mapping[str, object]) -> Response:
         # ponytail: no resume point yet; state.py gets that in M6 (#14).
+        self._touch()
         self._cancel_bring_up()
         await self._mpv.command("stop")
         return Response(True, "stopped")
@@ -390,6 +430,7 @@ class Player:
         if mode not in ("relative", "absolute"):
             raise Refused("'mode' must be relative or absolute")
         duration = await self._require_media()
+        self._touch()
         position = _number(await self._mpv.get("time-pos"))
         base = position if mode == "relative" and position is not None else 0.0
         target = min(max(base + seconds, 0.0), duration)
@@ -399,6 +440,7 @@ class Player:
     async def subtitles(self, args: Mapping[str, object]) -> Response:
         action = _arg(args, "action", str)
         await self._require_media()
+        self._touch()
         if action == "list":
             tracks: list[JSON] = [self._describe(t) for t in await self._tracks("sub")]
             return Response(True, f"{len(tracks)} subtitle track(s)", {"tracks": tracks})
@@ -417,6 +459,7 @@ class Player:
     async def audio_track(self, args: Mapping[str, object]) -> Response:
         action = _arg(args, "action", str)
         await self._require_media()
+        self._touch()
         if action == "list":
             tracks: list[JSON] = [self._describe(t) for t in await self._tracks("audio")]
             return Response(True, f"{len(tracks)} audio track(s)", {"tracks": tracks})
@@ -426,5 +469,6 @@ class Player:
 
     async def volume(self, args: Mapping[str, object]) -> Response:
         level = min(max(_arg(args, "level", int), 0), MAX_VOLUME)
+        self._touch()
         await self._mpv.command("set_property", "volume", level)
         return Response(True, f"volume {level}", {"volume": level})

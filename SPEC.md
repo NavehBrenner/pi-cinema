@@ -250,13 +250,13 @@ almost word for word. Errors are values, not exceptions.
 | `streams` | `title_id`, `season?`, `episode?` | Up to 6 ranked `{choice_id, label, quality, size_gb?, addon}`. Direct-HTTP streams only |
 | `play` | `choice_id`, `resume: bool = true` | Starts mpv full screen and applies the default subtitle preference. If the projector is off, the film loads paused and starts by itself once the projector is on and showing the Pi (§7.2). Resumes from the saved position if one exists |
 | `status` | — | `{state: idle\|loading\|playing\|paused, title?, position_s?, duration_s?, subtitle?, audio?, volume?, projector: off\|warming\|on\|cooling\|unknown}` |
-| `pause` / `resume` | — | Toggle playback |
+| `pause` / `resume` | — | Toggle playback. `resume` turns the projector back on if auto-off turned it off (§7.3) |
 | `seek` | `seconds: int`, `mode: "relative" \| "absolute" = "relative"` | Clamped to `[0, duration]`. Returns the new position |
 | `subtitles` | `action: "list" \| "set" \| "off" \| "delay"`, `lang?`, `track_id?`, `delay_ms?` | `list` merges embedded tracks with addon subtitles (from subtitle addons). `set` picks one by language or id. `delay` adjusts sync (±10 000 ms) |
 | `audio_track` | `action: "list" \| "set"`, `track_id?` | For multi-language releases |
 | `volume` | `level: int` (0–100) | mpv volume. Projector volume stays where it is |
 | `fullscreen` | — | Re-fits mpv's window to the screen (labwc sometimes leaves it small and off-centre, §2.1). Reports the window and screen sizes. `play` does the same check itself |
-| `stop` | — | Stops playback and saves the resume point. Starts the auto-off timer (§7.3) |
+| `stop` | — | Stops playback and saves the resume point. The projector's idle count (§7.3) starts again |
 | `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `on` waits for warm-up and switches to the Pi's input. `off` stops playback first. `status` gives the power state and the input on screen |
 
 The tools **cannot** open a URL, a path, a shell, or change config, and they cannot see
@@ -395,11 +395,22 @@ a dropped poll during warm-up counts as "not yet".
 
 - `projector off` stops playback, saves the resume point and sends power off. **pi-cinema
   never cuts mains power, and the docs never suggest a smart plug.**
-- Auto-off (#9, not built yet): 15 minutes (config) after `stop`, or after playback ends,
-  with nothing new playing. Cancelled by any `play`.
-- Auto-off never fires while something is playing or paused. A paused film is left alone
-  for up to 2 hours (config), then stopped (resume point saved) and the projector is turned
-  off.
+- Auto-off (#9): the projector is the Pi's screen and sleeps like a laptop's. The Pi itself
+  never sleeps (it also runs the family agent). After `auto_off_min` (15) minutes with
+  nothing happening on screen, cinemad turns the projector off. Something is happening when:
+  - a film is playing in mpv;
+  - someone uses the Pi's keyboard or mouse, or an app holds an idle inhibitor (Chromium
+    playing YouTube, mpv playing). labwc reports this through ext-idle-notify; cinemad
+    reads it with `swayidle`. Without swayidle only cinemad's own signals count;
+  - a control op that changes the screen: `play`, `pause`, `resume`, `seek`, `subtitles`,
+    `audio_track`, `volume`, `fullscreen`, `stop`, `projector on`. Not `status`;
+  - the projector has just come on, by cinemad or its own remote: the count starts then.
+- It never turns off a projector showing another input (a phone cast to HDMI1), nor one
+  warming up. It looks every 30 s.
+- A paused film stays loaded where it was, because there are no resume points yet (#14).
+  `resume` (or `play`) turns the projector back on; the film continues once it is on.
+- `status` gives `auto_off_in_min` while the count runs, and says when the projector turned
+  itself off.
 
 ### 7.4 Projector settings this depends on
 
@@ -466,8 +477,7 @@ speaker_volume = 0.55            # set when its sink comes back at 0 (§2.1)
 backend        = "epson"         # epson | null (§7.1)
 host           = "192.168.1.50"  # host name or IP, no scheme or path
 pi_input       = "A0"            # ESC/VP21 source code: 30 = HDMI1, A0 = HDMI2
-auto_off_min   = 15
-paused_max_min = 120
+auto_off_min   = 15              # idle minutes before the projector sleeps (§7.3)
 
 [catalog]
 search_addon   = "https://v3-cinemeta.strem.io"
