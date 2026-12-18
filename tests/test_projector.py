@@ -117,6 +117,20 @@ def test_power_off_and_state() -> None:
     assert fake.commands() == ["PWR OFF"]
 
 
+def test_dropped_requests_are_retried() -> None:
+    fake = FakeEpson()
+    real = fake.send
+    drops = iter([True, False, True, True, False] + [False] * 100)
+
+    async def flaky(command: str) -> str:
+        if next(drops):
+            raise ProjectorError("the projector isn't reachable on the network")
+        return await real(command)
+
+    assert asyncio.run(Projector(flaky, "A0").power_on()) is True
+    assert fake.power == "01" and fake.source == "A0"
+
+
 def test_null_backend() -> None:
     p = Projector(None, "30")
     assert not p.present and asyncio.run(p.state()) == "unknown"
@@ -261,9 +275,12 @@ def test_play_with_the_projector_on_doesnt_wait(tmp_path: Path) -> None:
     with_player(tmp_path, fake, scenario)
 
 
-def test_play_with_the_projector_unreachable_still_plays(tmp_path: Path) -> None:
+def test_play_with_the_projector_unreachable_still_plays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     fake = FakeEpson()
     fake.reachable = False
+    monkeypatch.setattr(projector_module, "POLL_S", 0.01)
 
     async def scenario(p: Player, choices: ChoiceTable) -> None:
         played = await play(p, choices)

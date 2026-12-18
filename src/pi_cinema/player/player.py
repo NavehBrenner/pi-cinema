@@ -15,7 +15,7 @@ from typing import TypeVar
 from pi_cinema.player.mpv import LANG_ALIASES, Mpv, MpvError
 from pi_cinema.player.speaker import Speaker
 from pi_cinema.projector.epson import ProjectorError
-from pi_cinema.projector.projector import Projector
+from pi_cinema.projector.projector import ATTEMPTS, Projector
 from pi_cinema.protocol import (
     JSON,
     MAX_LABEL_CHARS,
@@ -167,7 +167,7 @@ class Player:
             return ""
         self._projector_problem = ""
         try:
-            state = await self._projector.state()
+            state = await self._projector.state(ATTEMPTS)
         except ProjectorError as e:
             return f"{e}; turn it on by hand"
         hold = state != "on"
