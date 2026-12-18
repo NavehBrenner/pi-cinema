@@ -30,6 +30,10 @@ TOOLS = {
     "fullscreen": False,
     "projector": False,
     "stop": False,
+    "speakers": True,
+    "speaker_use": False,
+    "speaker_pair": False,
+    "speaker_forget": False,
 }
 TOOL_NAMES = tuple(TOOLS)
 
@@ -105,6 +109,11 @@ def run(sock: Path, tool: str, args: dict[str, object], response: Response) -> t
         ("fullscreen", {}, {}),
         ("projector", {"action": "on"}, {"action": "on"}),
         ("projector", {"action": "status"}, {"action": "status"}),
+        ("speakers", {}, {"action": "list"}),
+        ("speakers", {"action": "scan"}, {"action": "scan"}),
+        ("speaker_use", {"speaker_id": "s1"}, {"speaker_id": "s1"}),
+        ("speaker_pair", {"speaker_id": "s2"}, {"speaker_id": "s2"}),
+        ("speaker_forget", {"speaker_id": "s3"}, {"speaker_id": "s3"}),
     ],
 )
 def test_sends_op_and_args_with_defaults(
@@ -188,6 +197,10 @@ def test_bad_reply(sock: Path) -> None:
         ("audio_track", {"action": "delay"}),
         ("audio_track", {"action": "set", "lang": "en; rm"}),
         ("audio_track", {"action": "set", "track_id": -1}),
+        ("speakers", {"action": "pair"}),
+        ("speaker_pair", {"speaker_id": "28:FA:19:A6:D1:09"}),
+        ("speaker_use", {"speaker_id": "c1"}),
+        ("speaker_forget", {}),
     ],
 )
 def test_bad_args_are_rejected_before_sending(

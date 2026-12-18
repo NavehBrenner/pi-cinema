@@ -17,6 +17,7 @@ from pi_cinema.player.auto_off import AutoOff, Desktop
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
 from pi_cinema.player.speaker import Speaker
+from pi_cinema.player.speakers import Speakers
 from pi_cinema.projector.epson import WebControl
 from pi_cinema.projector.projector import Projector
 from pi_cinema.protocol import Response
@@ -67,6 +68,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--socket-group", default="cinema", help="group owning the socket; '' to leave it"
     )
+    parser.add_argument(
+        "--state-dir", type=Path, default=Path("/var/lib/pi-cinema"), help="the chosen speaker"
+    )
     args = parser.parse_args(argv)
 
     handler = logging.StreamHandler()
@@ -82,6 +86,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     choices = ChoiceTable()
     catalog = Catalog(config.catalog, choices, config.player.audio_langs)
     speaker = Speaker(config.player.speaker, config.player.speaker_volume)
+    speakers = Speakers(speaker, config.player.speaker, args.state_dir / "speaker")
     p = config.projector
     send = WebControl(p.host, p.password).send if p.backend == "epson" else None
     projector = Projector(send, p.pi_input)
@@ -106,6 +111,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "fullscreen": player.fullscreen,
         "projector": player.projector,
         "stop": player.stop,
+        "speakers": speakers.speakers,
+        "speaker_use": speakers.speaker_use,
+        "speaker_pair": speakers.speaker_pair,
+        "speaker_forget": speakers.speaker_forget,
     }
     try:
         background = [desktop.run(), auto_off.run()] if auto_off else []

@@ -62,13 +62,20 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
 - **Popups.** Desktop components (the panel's Bluetooth applet, for one) can put dialogs over
   the film. The cinema display must run no panel or notification source: a kiosk-style
   session. The agent is never expected to close dialogs.
-- **Audio.** Audio goes through the desktop session's PipeWire. The speaker is paired once
-  by the owner (it needs a button press on the speaker anyway). On `play`, in parallel with
-  opening the stream, cinemad connects the speaker named in config if it isn't already
-  (it also reconnects by itself when switched on), waits for PipeWire to switch to it, and
-  unmutes it or sets `speaker_volume` when its sink is at 0 (the JBL came back at 0). The
-  `play` message says where the sound is; a speaker that's off means HDMI. **No agent
-  tool pairs devices**, so a chat message can't bond something nearby to the Pi.
+- **Audio.** Audio goes through the desktop session's PipeWire. On `play`, in parallel with
+  opening the stream, cinemad connects the chosen speaker if it isn't already (it also
+  reconnects by itself when switched on), waits for PipeWire to switch to it, and unmutes
+  it or sets `speaker_volume` when its sink is at 0 (the JBL came back at 0). The `play`
+  message says where the sound is; a speaker that's off means HDMI. The chosen speaker is
+  the one last picked from chat (saved in the state dir), else config's `speaker`.
+- **Pairing from chat (#33).** The agent can scan for speakers and pair one
+  (`speakers`, `speaker_pair`, §5). This used to be ruled out so a chat message couldn't
+  bond something nearby to the Pi. What holds that line now: the agent only sees handles
+  (`s1`), never addresses; only audio sinks are listed or paired; pairing is Just Works
+  only (`bluetoothctl --agent NoInputNoOutput`), so a device that wants a PIN is refused;
+  device names are cleaned like stream labels (anyone nearby can name a device anything);
+  `speaker_pair` and `speaker_forget` are tools of their own so hearth can ask the owner to
+  approve each call (§5, Approvals); and someone has to put the speaker in pairing mode.
 - **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
   The right value depends on the release and the subtitle file (+1200 ms on the first film),
   so it stays a tool and not config.
@@ -258,9 +265,13 @@ almost word for word. Errors are values, not exceptions.
 | `fullscreen` | — | Re-fits mpv's window to the screen (labwc sometimes leaves it small and off-centre, §2.1). Reports the window and screen sizes. `play` does the same check itself |
 | `stop` | — | Stops playback and saves the resume point. The projector's idle count (§7.3) starts again |
 | `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `on` waits for warm-up and switches to the Pi's input. `off` stops playback first. `status` gives the power state and the input on screen |
+| `speakers` | `action: "list" \| "scan" = "list"` | Up to 8 `{speaker_id, name, paired, connected, in_use}`, audio sinks only. `list`: paired speakers. `scan`: a 10 s discovery. `speaker_id`s (`s1`…) last 30 minutes (§2.1) |
+| `speaker_use` | `speaker_id` | Sends the sound to a paired speaker, now and for later films (saved across restarts) |
+| `speaker_pair` | `speaker_id` | Pairs (Just Works only), trusts, then as `speaker_use`. **Owner approval** |
+| `speaker_forget` | `speaker_id` | Unpairs. If it was in use, sound goes back to config's speaker, or HDMI if that was it. **Owner approval** |
 
 The tools **cannot** open a URL, a path, a shell, or change config, and they cannot see
-the addon list beyond each addon's display name.
+the addon list beyond each addon's display name, or a Bluetooth address.
 
 ### Defaults the agent does not have to ask about
 
@@ -273,8 +284,10 @@ the addon list beyond each addon's display name.
 ### Approvals (configured in hearth, not here)
 
 `projector off` and `stop` are cheap to undo except for the lamp cooldown. Suggested
-OpenClaw setting: no approval for any `cinema__*` tool. Revisit if the family finds that
-anyone in the group can switch off someone else's film too easily.
+OpenClaw setting: no approval for any `cinema__*` tool, except `cinema__speaker_pair` and
+`cinema__speaker_forget`, which the owner approves on every call: pairing bonds a device to
+the Pi, and anyone in the room (or an injected stream label) can ask for it. Revisit if the
+family finds that anyone in the group can switch off someone else's film too easily.
 
 ## 6. Catalog: the Stremio addon client
 

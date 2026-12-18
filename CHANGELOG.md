@@ -4,6 +4,14 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Speakers from chat (#33): four new ops and cinema-mcp tools, 18 in all. `speakers`
+  lists paired speakers or scans for nearby ones (10 s), handing out `s1`-style ids instead
+  of Bluetooth addresses. `speaker_use` switches the sound to a paired speaker,
+  `speaker_pair` pairs a new one (Just Works only, audio sinks only) and switches to it,
+  `speaker_forget` unpairs. The choice is saved in the new `--state-dir`
+  (`StateDirectory=pi-cinema` in the user unit) and beats config's `speaker`. SPEC §2.1 no
+  longer rules out pairing from chat; hearth should require the owner's approval for
+  `speaker_pair` and `speaker_forget` (§5).
 - Auto-off (#9): the projector sleeps like a laptop's screen. After 15 minutes
   (`auto_off_min`) with nothing happening on screen, cinemad turns it off. A playing film,
   keyboard or mouse use on the Pi, an app holding an idle inhibitor (YouTube in Chromium),

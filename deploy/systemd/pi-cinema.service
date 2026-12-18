@@ -20,11 +20,14 @@ Environment=WAYLAND_DISPLAY=wayland-0
 # never in the group-shared /run/pi-cinema (SPEC §3). %t is /run/user/<uid>.
 RuntimeDirectory=pi-cinema-mpv
 RuntimeDirectoryMode=0700
+# The speaker chosen from chat (#33). %S is ~/.local/state for a user unit.
+StateDirectory=pi-cinema
 ExecStart=/opt/pi-cinema/.venv/bin/cinemad \
     --config-dir %h/.config/pi-cinema \
     --socket /run/pi-cinema/control.sock \
     --socket-group pi-cinema \
-    --mpv-socket %t/pi-cinema-mpv/mpv.sock
+    --mpv-socket %t/pi-cinema-mpv/mpv.sock \
+    --state-dir %S/pi-cinema
 Restart=on-failure
 RestartSec=5
 # This user has passwordless sudo. Nothing cinemad or mpv starts can gain privileges
