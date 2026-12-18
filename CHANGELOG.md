@@ -4,6 +4,26 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Projector control over the network (#7): a new `epson` backend drives the EB-FH52
+  through Epson Web Control. `play` turns the projector on and switches it to the Pi; if it
+  was off, the film loads paused and starts by itself once the projector is on. New op and
+  cinema-mcp tool `projector` (`on`, `off`, `status`), 14 tools in all. `status` reports the
+  projector. Config: `backend = "epson"`, `pi_input` is now an ESC/VP21 source code (`A0`),
+  `projector.toml` is optional. The `pjlink` and `cec` backends are gone from the config
+  before they were built.
+- Hardware findings (2026-12-18, #7, #8): the EB-FH52 has no HDMI-CEC and no PJLink, and
+  its ESC/VP.net port refuses the handshake. Web Control works with the default login, also
+  in standby. `PWR OFF` to standby in ~2.5 s; `PWR ON` to on in ~73 s, answering errors
+  for the first ~40 s. The Pi is on HDMI2 (`SOURCE A0`). Turning the Pi's output back on
+  with `wlr-randr --mode 1920x1080` picked 23.976 Hz; `@60.000000` restores 60 Hz.
+- Hardware finding (2026-12-18, #7): the projector's web server drops the odd request
+  around power changes. One timed out ~8 s after `PWR OFF`, and `projector on` failed
+  although the projector had taken the command. Commands now get 3 tries, and a dropped poll
+  during warm-up counts as "not yet". Checked on the Pi afterwards, through cinema-mcp with
+  the projector off: `play` (Dune: Part Two) answered in 3.7 s, paused; the projector
+  warmed up, switched to HDMI2 and the film started by itself 73 s later. `projector off`
+  stopped the film, `projector on` took 76 s, `status` reported both. The Pi's output stayed
+  connected at 1920x1080 60 Hz throughout.
 - cinema-mcp gets the rest of its tools (#24): `episodes`, `status`, `pause`, `resume`,
   `volume`, `audio_track` and `fullscreen`, 13 in all. Each is one cinemad op.
 - New cinemad op `fullscreen`, and `play` now checks the picture (#24). Hardware finding

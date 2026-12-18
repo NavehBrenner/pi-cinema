@@ -28,6 +28,7 @@ TOOLS = {
     "audio_track": False,
     "volume": False,
     "fullscreen": False,
+    "projector": False,
     "stop": False,
 }
 TOOL_NAMES = tuple(TOOLS)
@@ -102,6 +103,8 @@ def run(sock: Path, tool: str, args: dict[str, object], response: Response) -> t
         ("audio_track", {"action": "set", "lang": "en"}, {"action": "set", "lang": "en"}),
         ("audio_track", {"action": "set", "track_id": 2}, {"action": "set", "track_id": 2}),
         ("fullscreen", {}, {}),
+        ("projector", {"action": "on"}, {"action": "on"}),
+        ("projector", {"action": "status"}, {"action": "status"}),
     ],
 )
 def test_sends_op_and_args_with_defaults(
@@ -173,6 +176,8 @@ def test_bad_reply(sock: Path) -> None:
         ("subtitles", {"action": "set", "lang": "he; rm"}),
         ("play", {"choice_id": "http://evil.example/x"}),
         ("search", {"query": ""}),
+        ("projector", {"action": "reboot"}),
+        ("projector", {}),
         ("search", {"query": "x" * 101}),
         ("search", {"query": "dune", "kind": "anime"}),
         ("episodes", {"title_id": "tt1"}),

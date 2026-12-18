@@ -16,6 +16,8 @@ from pi_cinema.daemon.server import AlreadyServing, Handler, RedactingFormatter,
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
 from pi_cinema.player.speaker import Speaker
+from pi_cinema.projector.epson import WebControl
+from pi_cinema.projector.projector import Projector
 from pi_cinema.protocol import Response
 from pi_cinema.state import ChoiceTable
 
@@ -68,7 +70,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     choices = ChoiceTable()
     catalog = Catalog(config.catalog, choices, config.player.audio_langs)
     speaker = Speaker(config.player.speaker, config.player.speaker_volume)
-    player = Player(mpv, choices, config.player.subtitle_langs, catalog.subtitles, speaker)
+    p = config.projector
+    send = WebControl(p.host, p.password).send if p.backend == "epson" else None
+    projector = Projector(send, p.pi_input)
+    player = Player(
+        mpv, choices, config.player.subtitle_langs, catalog.subtitles, speaker, projector
+    )
     handlers: dict[str, Handler] = {
         "ping": _ping,
         "search": catalog.search,
@@ -83,6 +90,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "audio_track": player.audio_track,
         "volume": player.volume,
         "fullscreen": player.fullscreen,
+        "projector": player.projector,
         "stop": player.stop,
     }
     try:

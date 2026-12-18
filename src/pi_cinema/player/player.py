@@ -8,11 +8,14 @@ playing" raise Refused, which the server turns into ``ok: false``. No op takes a
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TypeVar
 
-from pi_cinema.player.mpv import LANG_ALIASES, Mpv
+from pi_cinema.player.mpv import LANG_ALIASES, Mpv, MpvError
 from pi_cinema.player.speaker import Speaker
+from pi_cinema.projector.epson import ProjectorError
+from pi_cinema.projector.projector import ATTEMPTS, Projector
 from pi_cinema.protocol import (
     JSON,
     MAX_LABEL_CHARS,
@@ -25,6 +28,7 @@ from pi_cinema.protocol import (
 from pi_cinema.state import Choice, ChoiceTable
 
 T = TypeVar("T")
+log = logging.getLogger(__name__)
 
 MAX_SUB_DELAY_MS = 10_000
 MAX_VOLUME = 100
@@ -59,6 +63,8 @@ FIT_SETTLE_S = 3.0
 FIT_ATTEMPTS = 2
 FIT_TIMEOUT_S = 10.0
 NOT_FITTED = "the picture may not fill the screen; `fullscreen` can fix it"
+WARMING = "the projector is warming up; the film starts by itself when it's on, in about a minute"
+PROJECTOR_ACTIONS = ("on", "off", "status")
 
 
 def _size(value: object) -> tuple[int, int] | None:
@@ -77,20 +83,25 @@ class Player:
         subtitle_langs: Sequence[str],
         find_subtitles: FindSubtitles,
         speaker: Speaker | None = None,
+        projector: Projector | None = None,
     ) -> None:
         self._mpv = mpv
         self._choices = choices
         self._subtitle_langs = subtitle_langs
         self._find_subtitles = find_subtitles
         self._speaker = speaker or Speaker("", 0.0)
+        self._projector = projector or Projector(None, "")
+        # Turning the projector on for `play` (SPEC §7.2), and why it failed, if it did.
+        self._bring_up: asyncio.Future[None] | None = None
+        self._projector_problem = ""
 
     async def play(self, args: Mapping[str, object]) -> Response:
-        # ponytail: `resume` is accepted and ignored until resume points land (M6, #14);
-        # projector power-on is #9.
+        # ponytail: `resume` is accepted and ignored until resume points land (M6, #14).
         _arg(args, "resume", bool, True)
         choice = self._choices.get(_arg(args, "choice_id", str))
         if choice is None:
             raise Refused("that choice has expired or doesn't exist; ask for streams again")
+        projector = await self._start_projector()
         subtitles = asyncio.ensure_future(self._find_subtitles(choice))
         # In parallel with opening the stream: a speaker that's off doesn't hold up the film.
         sound = asyncio.ensure_future(self._speaker.prepare())
@@ -111,6 +122,8 @@ class Player:
                 subtitles.cancel()
                 return Response(True, f"{playing}; still loading", data)
             await asyncio.sleep(LOAD_POLL_S)
+        if projector:
+            playing += f"; {projector}"
         if clause := await sound:
             playing += f"; {clause}"
         if await self._mpv.get("fullscreen") is True:
@@ -137,6 +150,90 @@ class Player:
         await self._mpv.command("set_property", "sid", "no")
         data["subtitle"] = None
         return Response(True, f"{playing}, no subtitles in {', '.join(self._subtitle_langs)}", data)
+
+    def _cancel_bring_up(self) -> None:
+        if self._bring_up is not None and not self._bring_up.done():
+            self._bring_up.cancel()
+        self._bring_up = None
+
+    async def _start_projector(self) -> str:
+        """Start turning the projector on for `play`. Returns a clause for its message.
+
+        Warm-up takes ~73 s, longer than the agent should wait for an answer, so it runs in
+        the background: the film loads paused and starts once the Pi is on screen.
+        """
+        self._cancel_bring_up()
+        if not self._projector.present:
+            return ""
+        self._projector_problem = ""
+        try:
+            state = await self._projector.state(ATTEMPTS)
+        except ProjectorError as e:
+            return f"{e}; turn it on by hand"
+        hold = state != "on"
+        await self._mpv.command("set_property", "pause", hold)
+        self._bring_up = asyncio.ensure_future(self._bring_up_projector(hold))
+        return WARMING if hold else ""
+
+    async def _bring_up_projector(self, hold: bool) -> None:
+        try:
+            await self._projector.power_on()
+            if hold:
+                await self._mpv.command("set_property", "pause", False)
+        except (ProjectorError, MpvError) as e:
+            log.warning("projector: %s", e)
+            self._projector_problem = f"{e}; the film is paused" if hold else str(e)
+
+    async def _projector_state(self) -> str:
+        try:
+            return await self._projector.state()
+        except ProjectorError:
+            return "unreachable"
+
+    async def projector(self, args: Mapping[str, object]) -> Response:
+        """`projector on|off|status` (SPEC §7.2, §7.3)."""
+        action = _arg(args, "action", str)
+        if action not in PROJECTOR_ACTIONS:
+            raise Refused(f"'action' must be one of {', '.join(PROJECTOR_ACTIONS)}")
+        if not self._projector.present:
+            raise Refused("no projector is set up for the Pi to control")
+        pi = self._projector.pi_input
+        try:
+            if action == "status":
+                state = await self._projector.state()
+                data: JSONObject = {"state": state}
+                message = f"the projector is {state}"
+                if state == "on":
+                    data["input"] = source = await self._projector.source()
+                    message += (
+                        f", showing {source}"
+                        if source == pi
+                        else f", showing {source}, not the Pi ({pi})"
+                    )
+                return Response(True, message, data)
+            if action == "on":
+                if self._bring_up is not None and not self._bring_up.done():
+                    # `play` is already turning it on; this waits for the same thing.
+                    await asyncio.shield(self._bring_up)
+                    if self._projector_problem:
+                        raise Refused(self._projector_problem)
+                    return Response(
+                        True, f"the projector is on, showing the Pi ({pi}); the film has started"
+                    )
+                started = await self._projector.power_on()
+                self._projector_problem = ""
+                already = "" if started else "already "
+                return Response(True, f"the projector is {already}on, showing the Pi ({pi})")
+            self._cancel_bring_up()
+            playing = await self._mpv.get("idle-active") is False
+            if playing:
+                # ponytail: no resume point yet (M6, #14).
+                await self._mpv.command("stop")
+            turned_off = await self._projector.power_off()
+            message = "turned the projector off" if turned_off else "the projector was already off"
+            return Response(True, f"stopped the film and {message}" if playing else message)
+        except ProjectorError as e:
+            raise Refused(str(e)) from None
 
     async def _screen(self) -> JSONObject:
         """The window's size against the screen's. ``fits`` is None when either is unknown."""
@@ -243,9 +340,12 @@ class Player:
         return Response(True, f"{kind} track set", self._describe(match[0]))
 
     async def status(self, args: Mapping[str, object]) -> Response:
+        projector: JSONObject = {}
+        if self._projector.present:
+            projector["projector"] = await self._projector_state()
         if await self._mpv.get("idle-active") is not False:
-            return Response(True, "nothing is playing", {"state": "idle"})
-        data: JSONObject = {}
+            return Response(True, "nothing is playing", {"state": "idle", **projector})
+        data: JSONObject = dict(projector)
         duration = _number(await self._mpv.get("duration"))
         if duration is None:
             data["state"] = "loading"
@@ -265,7 +365,8 @@ class Player:
                 if track.get("selected") is True:
                     selected = self._describe(track)
             data[key] = selected
-        return Response(True, f"{data['state']}: {data['title']}", data)
+        problem = f"; {self._projector_problem}" if self._projector_problem else ""
+        return Response(True, f"{data['state']}: {data['title']}{problem}", data)
 
     async def pause(self, args: Mapping[str, object]) -> Response:
         await self._require_media()
@@ -279,6 +380,7 @@ class Player:
 
     async def stop(self, args: Mapping[str, object]) -> Response:
         # ponytail: no resume point yet; state.py gets that in M6 (#14).
+        self._cancel_bring_up()
         await self._mpv.command("stop")
         return Response(True, "stopped")
 

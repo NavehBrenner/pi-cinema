@@ -20,7 +20,7 @@ or an issue, not here.
 
 Addon URLs often embed API keys, so the whole addon list is a credential (SPEC §6.4). It
 lives in `/etc/pi-cinema/addons.toml` on the Pi and never in this repo, in fixtures, logs,
-issues or `.local/`. The same goes for the PJLink password. Fixtures use placeholder hosts.
+issues or `.local/`. The same goes for the projector's Web Control password. Fixtures use placeholder hosts.
 
 ## Environment and the gate
 

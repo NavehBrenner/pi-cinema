@@ -4,7 +4,8 @@ Three files in one directory (``/etc/pi-cinema`` on the Pi):
 
 - ``config.toml``: non-secret settings. Every key is optional and has the default below.
 - ``addons.toml``: ``addons = ["https://…", …]``. Required. A credential (SPEC §6.4).
-- ``projector.toml``: ``password = "…"``. Required only for the pjlink backend.
+- ``projector.toml``: ``password = "…"``, the projector's Web Control password. Optional:
+  only read when it exists and the backend is ``epson`` (#30).
 
 The dataclass defaults are the only place these values are written down. Anything
 missing, mistyped, unknown or out of range raises ConfigError, and cinemad refuses to start.
@@ -22,8 +23,14 @@ from typing import Literal, TypeVar, cast
 
 T = TypeVar("T")
 _MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
-Backend = Literal["pjlink", "cec", "null"]
-BACKENDS: tuple[Backend, ...] = ("pjlink", "cec", "null")
+# A bare host name or IPv4 address, optionally with a port: never a URL or a path.
+_HOST = re.compile(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?")
+# An ESC/VP21 source code: 30 is HDMI1, A0 is HDMI2 on the EB-FH52 (SPEC §7.1).
+_SOURCE = re.compile(r"[0-9A-F]{2}")
+# epson: Epson Web Control over the network (SPEC §7.1). The EB-FH52 has no CEC and no
+# PJLink (found 2026-12-18, #7, #8), so those backends were dropped before being built.
+Backend = Literal["epson", "null"]
+BACKENDS: tuple[Backend, ...] = ("epson", "null")
 
 
 class ConfigError(Exception):
@@ -45,7 +52,7 @@ class PlayerConfig:
 class ProjectorConfig:
     backend: Backend = "null"
     host: str = ""
-    pi_input: str = "HDMI1"
+    pi_input: str = "30"
     auto_off_min: int = 15
     paused_max_min: int = 120
     password: str = field(default="", repr=False)
@@ -172,19 +179,30 @@ def load_config(directory: Path) -> Config:
 
     j, e = _Table(doc, "projector", str(path)), ProjectorConfig()
     backend = cast(Backend, j.text("backend", e.backend, choices=BACKENDS))
-    host = j.text("host", e.host)
-    pi_input = j.text("pi_input", e.pi_input)
+    host = j.get(
+        "host",
+        e.host,
+        lambda v: isinstance(v, str) and bool(_HOST.fullmatch(v)),
+        "a host name or IP",
+    )
+    pi_input = j.get(
+        "pi_input",
+        e.pi_input,
+        lambda v: isinstance(v, str) and bool(_SOURCE.fullmatch(v)),
+        "an ESC/VP21 source code like 30 or A0",
+    )
     auto_off_min = j.count("auto_off_min", e.auto_off_min)
     paused_max_min = j.count("paused_max_min", e.paused_max_min)
     j.done()
     password = e.password
-    if backend == "pjlink":
+    if backend == "epson":
         if not host:
-            raise ConfigError(f"{path} [projector]: backend pjlink needs 'host'")
+            raise ConfigError(f"{path} [projector]: backend epson needs 'host'")
         secret_path = directory / "projector.toml"
-        s = _Table(_read(secret_path, secret=True), "", str(secret_path))
-        password = s.text("password", e.password)
-        s.done()
+        if secret_path.exists():
+            s = _Table(_read(secret_path, secret=True), "", str(secret_path))
+            password = s.text("password", e.password)
+            s.done()
     projector = ProjectorConfig(
         backend, host, pi_input, auto_off_min, paused_max_min, password=password
     )
