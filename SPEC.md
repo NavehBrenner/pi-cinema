@@ -386,6 +386,11 @@ ponytail: SPEC used to wait for the Pi's HDMI connector to report `connected` be
 starting mpv. The Pi's output stayed enabled at 1920×1080 through a projector power cycle
 (2026-12-18), and the film is paused until the projector is on, so that wait isn't built.
 
+✅ **Checked on the Pi (2026-12-18):** from standby, `play` answered in 3.7 s and the film
+started by itself 73 s later on HDMI2; `projector on` took 76 s. The projector's web server
+drops the odd request around power changes, so every command gets `ATTEMPTS` (3) tries and
+a dropped poll during warm-up counts as "not yet".
+
 ### 7.3 Power-off and auto-off
 
 - `projector off` stops playback, saves the resume point and sends power off. **pi-cinema
