@@ -16,7 +16,8 @@ Every PR that changes behaviour adds a line here, including findings from the ha
   projector off, warmed up and started; paused at 62 s, the projector slept 2.5 min later
   (the timer looks every 30 s) with the film still loaded; `resume` turned it back on and the
   film carried on from 62 s about 75 s later. A paused mpv holds no idle inhibitor, so the
-  desktop went idle. Not yet checked: YouTube in Chromium keeping it on.
+  desktop went idle. YouTube in Chromium (151, Wayland) kept the projector on 4.5 min
+  against the 2 min timeout; 2 min after Chromium closed, it turned itself off.
 - Projector control over the network (#7): a new `epson` backend drives the EB-FH52
   through Epson Web Control. `play` turns the projector on and switches it to the Pi; if it
   was off, the film loads paused and starts by itself once the projector is on. New op and
