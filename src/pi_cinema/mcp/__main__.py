@@ -129,7 +129,8 @@ async def status() -> dict[str, object]:
     """What the projector is doing now: `state` (idle, loading, playing or paused), the
     title, `position_s` and `duration_s`, `volume`, and the selected `subtitle` and `audio`
     tracks. Use it for "what's playing?" or "how long is left?", and before acting when
-    you're unsure whether anything is playing.
+    you're unsure whether anything is playing. When nothing is playing, `auto_off_in_min`
+    says when the projector turns itself off; the message says if it already did.
     """
     return await call(SOCKET, "status", {}, CALL_TIMEOUT_S)
 
@@ -140,8 +141,10 @@ async def pause() -> dict[str, object]:
 
 
 async def resume() -> dict[str, object]:
-    """Continue a paused film from where it stopped. This is not for starting a film again
-    after `stop`; that needs `streams` and `play`.
+    """Continue a paused film from where it stopped. If the projector turned itself off
+    while the film was paused, this turns it back on and the film continues by itself once
+    the picture is up, in about a minute. This is not for starting a film again after
+    `stop`; that needs `streams` and `play`.
     """
     return await call(SOCKET, "resume", {}, CALL_TIMEOUT_S)
 
@@ -197,7 +200,8 @@ async def projector(action: Literal["on", "off", "status"]) -> dict[str, object]
     to the Pi, so use `on` only when the user asks for the projector by itself. `off` also
     stops whatever is playing: use it when the user is done watching ("turn it all off").
     `status` says whether it's on and which input it shows. Turning on takes about a minute
-    and a half; tell the user that.
+    and a half; tell the user that. After 15 minutes with nothing happening on screen the
+    projector turns itself off, like a laptop's screen; a playing film or video keeps it on.
     """
     return await call(SOCKET, "projector", {"action": action}, CALL_TIMEOUT_S)
 

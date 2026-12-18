@@ -7,12 +7,13 @@ import asyncio
 import logging
 import signal
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Coroutine, Mapping, Sequence
 from pathlib import Path
 
 from pi_cinema.catalog.catalog import Catalog
 from pi_cinema.daemon.config import ConfigError, load_config
 from pi_cinema.daemon.server import AlreadyServing, Handler, RedactingFormatter, serve
+from pi_cinema.player.auto_off import AutoOff, Desktop
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import Player
 from pi_cinema.player.speaker import Speaker
@@ -28,20 +29,31 @@ async def _ping(_args: dict[str, object]) -> Response:
     return Response(True, "cinemad is running")
 
 
-async def _run(mpv: Mpv, socket: Path, handlers: Mapping[str, Handler], group: str | None) -> None:
+async def _run(
+    mpv: Mpv,
+    socket: Path,
+    handlers: Mapping[str, Handler],
+    group: str | None,
+    background: Sequence[Coroutine[object, object, None]] = (),
+) -> None:
     """Serve until SIGTERM (systemd stop) or Ctrl-C, and take mpv down too.
 
     Without this a stopped cinemad left its mpv playing, unreachable (found on the Pi, #11).
+    ``background`` runs alongside (the auto-off timer) and is cancelled on the way out.
     """
     task = asyncio.current_task()
     assert task is not None
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
     await mpv.start()
+    tasks = [asyncio.ensure_future(c) for c in background]
     try:
         server = await serve(socket, handlers, group=group)
         log.info("listening on %s", socket)
         await server.serve_forever()
     finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await mpv.close()
 
 
@@ -73,8 +85,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = config.projector
     send = WebControl(p.host, p.password).send if p.backend == "epson" else None
     projector = Projector(send, p.pi_input)
+    desktop = Desktop()
+    auto_off = AutoOff(mpv, projector, p.auto_off_min, desktop) if projector.present else None
     player = Player(
-        mpv, choices, config.player.subtitle_langs, catalog.subtitles, speaker, projector
+        mpv, choices, config.player.subtitle_langs, catalog.subtitles, speaker, projector, auto_off
     )
     handlers: dict[str, Handler] = {
         "ping": _ping,
@@ -94,7 +108,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "stop": player.stop,
     }
     try:
-        asyncio.run(_run(mpv, args.socket, handlers, args.socket_group or None))
+        background = [desktop.run(), auto_off.run()] if auto_off else []
+        asyncio.run(_run(mpv, args.socket, handlers, args.socket_group or None, background))
     except AlreadyServing as e:
         log.error("refusing to start: %s", e)
         return 2

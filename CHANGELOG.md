@@ -4,6 +4,20 @@ Every PR that changes behaviour adds a line here, including findings from the ha
 
 ## Unreleased
 
+- Auto-off (#9): the projector sleeps like a laptop's screen. After 15 minutes
+  (`auto_off_min`) with nothing happening on screen, cinemad turns it off. A playing film,
+  keyboard or mouse use on the Pi, an app holding an idle inhibitor (YouTube in Chromium),
+  a control op that changes the screen, or the projector coming on all start the count
+  again. It never turns off a projector showing another input. A paused film stays loaded,
+  and `resume` turns the projector back on. `status` gives `auto_off_in_min`.
+  `paused_max_min` is gone from the config.
+- Checked on the Pi (2026-12-18, #9), with `auto_off_min = 2`: with nothing playing the
+  projector turned itself off 2 min after cinemad started. Dune: Part Two, played with the
+  projector off, warmed up and started; paused at 62 s, the projector slept 2.5 min later
+  (the timer looks every 30 s) with the film still loaded; `resume` turned it back on and the
+  film carried on from 62 s about 75 s later. A paused mpv holds no idle inhibitor, so the
+  desktop went idle. YouTube in Chromium (151, Wayland) kept the projector on 4.5 min
+  against the 2 min timeout; 2 min after Chromium closed, it turned itself off.
 - Projector control over the network (#7): a new `epson` backend drives the EB-FH52
   through Epson Web Control. `play` turns the projector on and switches it to the Pi; if it
   was off, the film loads paused and starts by itself once the projector is on. New op and

@@ -214,10 +214,13 @@ source; these are copies):
 - `status`: What the projector is doing now: `state` (idle, loading, playing or paused), the
   title, `position_s` and `duration_s`, `volume`, and the selected `subtitle` and `audio`
   tracks. Use it for "what's playing?" or "how long is left?", and before acting when you're
-  unsure whether anything is playing.
+  unsure whether anything is playing. When nothing is playing, `auto_off_in_min` says when
+  the projector turns itself off; the message says if it already did.
 - `pause`: Pause the film that's playing. `resume` continues it from the same spot.
-- `resume`: Continue a paused film from where it stopped. This is not for starting a film
-  again after `stop`; that needs `streams` and `play`.
+- `resume`: Continue a paused film from where it stopped. If the projector turned itself
+  off while the film was paused, this turns it back on and the film continues by itself
+  once the picture is up, in about a minute. This is not for starting a film again after
+  `stop`; that needs `streams` and `play`.
 - `volume`: Set the film's volume, 0–100 (100 is the normal level, and where every film
   starts). The value is absolute: for "a bit louder" or "quieter", read the current `volume`
   from `status` and change it by about 10.

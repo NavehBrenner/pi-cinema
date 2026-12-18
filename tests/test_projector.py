@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sys
 import threading
 from collections.abc import Awaitable, Callable, Iterator
@@ -17,6 +18,7 @@ from urllib.parse import unquote
 import pytest
 
 from pi_cinema.daemon.config import PlayerConfig
+from pi_cinema.player.auto_off import AutoOff, Desktop
 from pi_cinema.player.mpv import Mpv
 from pi_cinema.player.player import WARMING, Player
 from pi_cinema.projector import projector as projector_module
@@ -350,3 +352,215 @@ def test_projector_op_without_a_projector(tmp_path: Path) -> None:
         assert "projector" not in (await p.status({})).data
 
     with_player(tmp_path, None, scenario)
+
+
+# --- Auto-off: the projector sleeps like a laptop screen (SPEC §7.3) ---
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def minutes(self, n: float) -> None:
+        self.now += n * 60
+
+
+class InUse(Desktop):
+    """A desktop someone is using (keyboard, mouse, or a video holding an inhibitor)."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__(clock=clock)
+        self.clock = clock
+
+    def active_at(self) -> float:
+        return self.clock()
+
+
+AutoScenario = Callable[[Player, ChoiceTable, AutoOff, FakeClock], Awaitable[None]]
+
+
+def with_auto_off(
+    tmp_path: Path, fake: FakeEpson, scenario: AutoScenario, in_use: bool = False
+) -> None:
+    async def go() -> None:
+        mpv = Mpv(PlayerConfig(), tmp_path / "mpv.sock", FAKE_MPV)
+        await mpv.start()
+        clock = FakeClock()
+        projector = Projector(fake.send, "A0")
+        desktop = InUse(clock) if in_use else None
+        auto_off = AutoOff(mpv, projector, 15, desktop, clock)
+        choices = ChoiceTable()
+        player = Player(mpv, choices, ("en",), no_subtitles, None, projector, auto_off)
+        try:
+            await scenario(player, choices, auto_off, clock)
+        finally:
+            await mpv.close()
+
+    asyncio.run(go())
+
+
+def test_auto_off_after_15_idle_minutes_with_nothing_playing(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        await auto.check()
+        clock.minutes(5)
+        status = await p.status({})
+        assert status.message.endswith(
+            "the projector turns itself off in 10 min unless something happens"
+        )
+        assert status.data["auto_off_in_min"] == 10
+        clock.minutes(9.9)
+        await auto.check()
+        assert "PWR OFF" not in fake.sent
+        clock.minutes(0.2)
+        await auto.check()
+        assert fake.commands() == ["PWR OFF"] and fake.power == "04"
+        status = await p.status({})
+        assert status.message.endswith("turned itself off after 15 min with nothing on screen")
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_auto_off_never_while_a_film_plays(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        await play(p, c)
+        assert (await settled(p))["state"] == "playing"
+        clock.minutes(120)
+        await auto.check()
+        assert "PWR OFF" not in fake.sent
+        assert "auto_off_in_min" not in (await p.status({})).data
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_a_paused_film_sleeps_and_resume_wakes_it(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        await auto.check()  # the timer's first look: the projector is on
+        await play(p, c)
+        await settled(p)
+        await p.pause({})
+        clock.minutes(15)
+        await auto.check()
+        assert fake.power == "04"
+        status = await p.status({})
+        assert status.data["state"] == "paused" and "turned itself off" in status.message
+        resumed = await p.resume({})
+        assert resumed.message == WARMING
+        now = await settled(p)
+        assert now["state"] == "playing" and now["projector"] == "on"
+        assert fake.commands() == ["PWR OFF", "PWR ON"]
+        assert "turned itself off" not in (await p.status({})).message
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_control_ops_start_the_count_again(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        await auto.check()  # the timer's first look: the projector is on
+        await play(p, c)
+        await settled(p)
+        await p.pause({})
+        clock.minutes(10)
+        await p.seek({"seconds": 30})
+        clock.minutes(10)
+        await p.status({})  # asking isn't activity
+        await auto.check()
+        assert "PWR OFF" not in fake.sent
+        clock.minutes(5)
+        await auto.check()
+        assert fake.commands()[-1] == "PWR OFF"
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_auto_off_leaves_a_projector_showing_something_else(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="30")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        clock.minutes(60)
+        await auto.check()
+        assert fake.commands() == []
+        assert "auto_off_in_min" not in (await p.status({})).data
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_someone_using_the_desktop_keeps_it_on(tmp_path: Path) -> None:
+    fake = FakeEpson(power="01", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        clock.minutes(60)
+        await auto.check()
+        assert fake.commands() == []
+
+    with_auto_off(tmp_path, fake, scenario, in_use=True)
+
+
+def test_the_count_starts_when_the_projector_comes_on(tmp_path: Path) -> None:
+    fake = FakeEpson(power="04", source="A0")
+
+    async def scenario(p: Player, c: ChoiceTable, auto: AutoOff, clock: FakeClock) -> None:
+        clock.minutes(60)
+        await auto.check()  # off: nothing to do
+        fake.power = "01"  # turned on with its own remote
+        clock.minutes(1)
+        await auto.check()
+        clock.minutes(10)
+        await auto.check()
+        assert fake.commands() == []
+        clock.minutes(5)
+        await auto.check()
+        assert fake.commands() == ["PWR OFF"]
+
+    with_auto_off(tmp_path, fake, scenario)
+
+
+def test_desktop_follows_swayidle(tmp_path: Path) -> None:
+    script = tmp_path / "swayidle.py"
+    script.write_text(
+        "import sys, time\n"
+        "print('idle', flush=True)\n"
+        "time.sleep(0.3)\n"
+        "print('active', flush=True)\n"
+        "time.sleep(5)\n"
+    )
+    clock = FakeClock()
+
+    async def go() -> None:
+        desktop = Desktop([sys.executable, str(script)], notice_s=60, clock=clock)
+        assert desktop.active_at() == -math.inf  # not running: never counts as in use
+        task = asyncio.ensure_future(desktop.run())
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if desktop.active_at() == clock.now - 60:
+                break
+        assert desktop.active_at() == clock.now - 60
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if desktop.active_at() == clock.now:
+                break
+        clock.minutes(3)
+        assert desktop.active_at() == clock.now
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(go())
+
+
+def test_desktop_without_swayidle() -> None:
+    async def go() -> None:
+        desktop = Desktop(["/nonexistent/swayidle"])
+        await desktop.run()
+        assert desktop.active_at() == -math.inf
+
+    asyncio.run(go())
