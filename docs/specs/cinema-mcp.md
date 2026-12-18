@@ -246,7 +246,22 @@ and its message adds "the picture may not fill the screen; `fullscreen` can fix 
 plays ended at 1920×1080. The `fullscreen` tool restored a window broken by hand. A labwc
 `windowRule` for mpv might still remove the need for any of this.
 
-### 4.8 Server instructions
+### 4.8 `projector` (#7)
+
+| Tool | Args | Annotation | Returns |
+|---|---|---|---|
+| `projector` | `action: "on" \| "off" \| "status"` | acts | `state` (off, warming, on, cooling, unknown) and `input` (e.g. `"HDMI2"`) for `status` |
+
+- `projector`: Turn the projector on or off, or check it. `play` already turns it on and
+  switches it to the Pi, so use `on` only when the user asks for the projector by itself.
+  `off` also stops whatever is playing: use it when the user is done watching ("turn it all
+  off"). `status` says whether it's on and which input it shows. Turning on takes about a
+  minute and a half; tell the user that.
+
+`status` also gains a `projector` field (its power state, or `unreachable`) when a
+projector is configured. The power logic is SPEC §7.2.
+
+### 4.9 Server instructions
 
 The `MCPServer(instructions=…)` string, which OpenClaw shows the agent:
 

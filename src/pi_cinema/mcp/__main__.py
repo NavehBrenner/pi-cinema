@@ -25,7 +25,7 @@ from pi_cinema.catalog.catalog import MAX_QUERY_CHARS
 from pi_cinema.player.player import MAX_SUB_DELAY_MS, MAX_VOLUME
 from pi_cinema.protocol import JSONObject, call
 
-# Covers `play` today (~40 s) and after the projector warm-up lands (#9, +60 s).
+# Covers `play` (~40 s) and `projector on` (warm-up ~73 s, given up on at 100 s).
 CALL_TIMEOUT_S = 120.0
 MAX_SEEK_S = 36_000
 MAX_SEASON_OR_EPISODE = 9999
@@ -192,6 +192,16 @@ async def subtitles(
     return await call(SOCKET, "subtitles", args, CALL_TIMEOUT_S)
 
 
+async def projector(action: Literal["on", "off", "status"]) -> dict[str, object]:
+    """Turn the projector on or off, or check it. `play` already turns it on and switches it
+    to the Pi, so use `on` only when the user asks for the projector by itself. `off` also
+    stops whatever is playing: use it when the user is done watching ("turn it all off").
+    `status` says whether it's on and which input it shows. Turning on takes about a minute
+    and a half; tell the user that.
+    """
+    return await call(SOCKET, "projector", {"action": action}, CALL_TIMEOUT_S)
+
+
 # Each tool's docstring is its description for the model.
 TOOLS = (
     (search, READS),
@@ -206,6 +216,7 @@ TOOLS = (
     (audio_track, ACTS),
     (volume, ACTS),
     (fullscreen, ACTS),
+    (projector, ACTS),
     (stop, ACTS),
 )
 

@@ -20,8 +20,9 @@ speaker = "28:FA:19:A6:D1:09"
 speaker_volume = 0.4
 
 [projector]
-backend = "pjlink"
+backend = "epson"
 host = "192.0.2.50"
+pi_input = "A0"
 auto_off_min = 20
 
 [catalog]
@@ -54,7 +55,7 @@ def test_full_config(tmp_path: Path) -> None:
         fullscreen=False, speaker="28:FA:19:A6:D1:09", speaker_volume=0.4
     )
     assert c.projector == ProjectorConfig(
-        backend="pjlink", host="192.0.2.50", auto_off_min=20, password="pw"
+        backend="epson", host="192.0.2.50", pi_input="A0", auto_off_min=20, password="pw"
     )
     assert c.catalog == CatalogConfig(
         stream_timeout_s=5.0,
@@ -78,7 +79,10 @@ def test_full_config(tmp_path: Path) -> None:
         ('[player]\nspeaker = "JBL"', "addons = []", "Bluetooth address"),
         ("[player]\nspeaker_volume = 2", "addons = []", "from 0 to 1"),
         ('[catalog]\nsearch_addon = "http://x"', "addons = []", "https://"),
-        ('[projector]\nbackend = "pjlink"', "addons = []", "needs 'host'"),
+        ('[projector]\nbackend = "epson"', "addons = []", "needs 'host'"),
+        ('[projector]\nbackend = "pjlink"', "addons = []", "one of"),
+        ('[projector]\nhost = "http://h/x"', "addons = []", "host name or IP"),
+        ('[projector]\npi_input = "HDMI2"', "addons = []", "source code"),
         ("not toml [", "addons = []", "config.toml"),
         ("", 'addons = ["http://plain/SECRET"]', "https://"),
         ("", "addons = [1]", "non-empty strings"),
@@ -94,11 +98,17 @@ def test_invalid_config_refuses(tmp_path: Path, config: str, addons: str, error:
 def test_missing_files_refuse(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="config.toml: missing"):
         load_config(tmp_path)
-    write(tmp_path, "config.toml", '[projector]\nbackend = "pjlink"\nhost = "h"')
-    with pytest.raises(ConfigError, match="projector.toml: missing"):
-        load_config(tmp_path)
-    write(tmp_path, "projector.toml", 'password = "pw"')
+    write(tmp_path, "config.toml", '[projector]\nbackend = "epson"\nhost = "h"')
     with pytest.raises(ConfigError, match="addons.toml: missing"):
+        load_config(tmp_path)
+
+
+def test_projector_password_file_is_optional(tmp_path: Path) -> None:
+    # The EB-FH52 has no Web Control password yet (#30): no projector.toml is fine.
+    setup(tmp_path, '[projector]\nbackend = "epson"\nhost = "10.0.0.9"')
+    assert load_config(tmp_path).projector.password == ""
+    write(tmp_path, "projector.toml", 'password = "pw"', 0o644)
+    with pytest.raises(ConfigError, match="0640"):
         load_config(tmp_path)
 
 

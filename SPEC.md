@@ -49,10 +49,10 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
 |---|---|---|
 | Host | Raspberry Pi 5, 8 GB, 64-bit Pi OS | The same Pi that runs hearth (OpenClaw gateway, signal-cli, Waydroid) |
 | Kernel | `kernel8.img` (4 KB pages) | Already required by hearth's Waydroid setup |
-| Projector | **Epson EB-FH52**, 1080p, lamp, 16 W built-in speaker | Built-in wireless LAN and Miracast. Whether it has a wired LAN port: **verify in M0** |
-| Video link | HDMI cable from the Pi to the projector's HDMI input | A spare cable is already attached to the projector. The HDMI Wi-Fi dongle on the second input is not used by pi-cinema |
+| Projector | **Epson EB-FH52**, 1080p, lamp, 16 W built-in speaker | Built-in wireless LAN and Miracast. No wired LAN, no PJLink, no HDMI-CEC (checked 2026-12-18, §7) |
+| Video link | HDMI cable from the Pi to the projector's HDMI2 input (Pi side: HDMI-A-2) | The Microsoft wireless display dongle on HDMI1 is not used by pi-cinema |
 | Audio | A paired Bluetooth speaker (JBL Clip 4) when it's on, otherwise HDMI audio to the projector's speaker | Bluetooth adds roughly 150–250 ms of audio lag (SBC). §2.1 |
-| Control link | Projector on home Wi-Fi (PJLink), and/or HDMI-CEC (Epson calls it *HDMI Link*) | Chosen in M0 (§7) |
+| Control link | Projector on the home Wi-Fi, controlled through Epson Web Control | §7. Its standby is Communication On, so it can be woken over the network |
 
 ### 2.1 Found on the first run (2026-12-12)
 
@@ -99,7 +99,7 @@ which matches the projector, so stream ranking prefers ≤1080p and HEVC where i
                    cinemad (systemd service)            uid cinema; groups video, render, audio
                     ├─ catalog: Stremio addon client    HTTPS to configured addons
                     ├─ player: owns one mpv process     mpv --idle --input-ipc-server (--mpv-socket)
-                    ├─ projector: PJLink | CEC backend  TCP 4352 / /dev/cec0
+                    ├─ projector: Epson Web Control     HTTP to the projector (ESC/VP21)
                     └─ state: choices, resume points    /var/lib/pi-cinema
 ```
 
@@ -177,7 +177,7 @@ pi-cinema/
 │   ├── daemon/                cinemad: socket server, wiring
 │   ├── catalog/               Stremio addon client, ranking, sanitising
 │   ├── player/                mpv process + JSON IPC client
-│   ├── projector/             backend protocol + pjlink.py, cec.py, null.py
+│   ├── projector/             epson.py (Web Control transport), projector.py (power, input)
 │   ├── state.py               resume points, choice table
 │   ├── protocol.py            socket request/response types (shared)
 │   └── mcp/                   cinema-mcp server
@@ -192,7 +192,7 @@ pi-cinema/
 │   └── runbooks/01-hardware-check.md   (M0)
 └── tests/
     ├── fixtures/addons/       recorded addon JSON. CI never calls a live addon
-    └── fakes/                 fake mpv IPC server, fake PJLink server
+    └── fakes/                 fake mpv IPC server (the fake projector is in test_projector.py)
 ```
 
 ### 4.1 Conformance with qualety
@@ -248,7 +248,7 @@ almost word for word. Errors are values, not exceptions.
 | `search` | `query: str`, `kind: "movie" \| "series" = "movie"` | Up to 8 `{title_id, name, year, kind}`. `title_id` is the IMDb id from Cinemeta |
 | `episodes` | `title_id`, `season: int` | `{episode, name}` list for that season |
 | `streams` | `title_id`, `season?`, `episode?` | Up to 6 ranked `{choice_id, label, quality, size_gb?, addon}`. Direct-HTTP streams only |
-| `play` | `choice_id`, `resume: bool = true` | Turns the projector on if needed, switches input, waits for warm-up, starts mpv full screen, applies the default subtitle preference. Resumes from the saved position if one exists |
+| `play` | `choice_id`, `resume: bool = true` | Starts mpv full screen and applies the default subtitle preference. If the projector is off, the film loads paused and starts by itself once the projector is on and showing the Pi (§7.2). Resumes from the saved position if one exists |
 | `status` | — | `{state: idle\|loading\|playing\|paused, title?, position_s?, duration_s?, subtitle?, audio?, volume?, projector: off\|warming\|on\|cooling\|unknown}` |
 | `pause` / `resume` | — | Toggle playback |
 | `seek` | `seconds: int`, `mode: "relative" \| "absolute" = "relative"` | Clamped to `[0, duration]`. Returns the new position |
@@ -257,7 +257,7 @@ almost word for word. Errors are values, not exceptions.
 | `volume` | `level: int` (0–100) | mpv volume. Projector volume stays where it is |
 | `fullscreen` | — | Re-fits mpv's window to the screen (labwc sometimes leaves it small and off-centre, §2.1). Reports the window and screen sizes. `play` does the same check itself |
 | `stop` | — | Stops playback and saves the resume point. Starts the auto-off timer (§7.3) |
-| `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `off` stops playback first |
+| `projector` | `action: "on" \| "off" \| "status"` | Direct power control. `on` waits for warm-up and switches to the Pi's input. `off` stops playback first. `status` gives the power state and the input on screen |
 
 The tools **cannot** open a URL, a path, a shell, or change config, and they cannot see
 the addon list beyond each addon's display name.
@@ -338,54 +338,73 @@ The repo's example config contains **only Cinemeta** (metadata) and placeholders
 
 ## 7. Projector control
 
-### 7.1 Backends
+### 7.1 Backend
 
-A small interface, with one backend chosen in config:
+The EB-FH52 has no PJLink and no HDMI-CEC, and its ESC/VP.net port (TCP 3629) refuses the
+handshake. Checked on 2026-12-18: Epson's EB-FH52 guide lists neither, the projector's
+PJLink port is closed, and it acknowledged no CEC message on `/dev/cec1` (#7, #8). It
+does take ESC/VP21 commands through **Epson Web Control**, its built-in web interface:
 
-```python
-class Projector(Protocol):
-    async def power(self, on: bool) -> None: ...
-    async def state(self) -> Literal["off", "warming", "on", "cooling", "unknown"]: ...
-    async def select_input(self, name: str) -> None: ...   # no-op where unsupported
+```
+GET http://<host>/cgi-bin/json_query?jsoncallback=PWR?
+    digest auth, user EPSONWEB (password: Web Control Password, none by default)
+    Referer: http://<host>/cgi-bin/webconf          (401 without it)
+→ {"projector": {"feature": {"reply": "01", "error": false}}}
 ```
 
 | Backend | How | State readable? | Input select? |
 |---|---|---|---|
-| `pjlink` (preferred) | TCP 4352: `%1POWR 1/0/?`, `%1INPT 3x`, optional password (MD5 digest) | Yes: 0 off, 1 on, 2 cooling, 3 warm-up | Yes |
-| `cec` | `cec-ctl -d /dev/cec0`: `--image-view-on`, `--standby`, `--active-source` | Partly (`--give-device-power-status`) | Yes, the Pi announces itself as the active source |
+| `epson` | Web Control as above: `PWR ON`/`PWR OFF`/`PWR?`, `SOURCE A0`/`SOURCE?` | Yes: `PWR?` 00/04 off (04 = standby, network on), 01 on, 02 warming, 03 cooling | Yes: 30 = HDMI1, A0 = HDMI2 |
 | `null` | Does nothing, reports `unknown` | No | No |
 
-Both real backends are implemented. M0 picks the default. If both work, use PJLink for
-power and state, plus a CEC active-source announcement when playback starts.
+`projector/epson.py` is the transport (one command at a time). `projector/projector.py` has
+the power and input logic over any ESC/VP21 transport, so another Epson transport (serial,
+ESC/VP.net) would only replace the first.
+
+**Measured on the EB-FH52 (2026-12-18):** `PWR OFF` reaches standby (`04`) in ~2.5 s, and
+Web Control keeps answering in standby. `PWR ON` is on after ~73 s; for the first ~40 s
+every query answers an error, then `02` (warming). After power on it returns to the last
+input. The Pi is HDMI2 (`A0`): switching the Pi's output off dropped the signal on A0 only.
 
 ### 7.2 Power-on sequence (`play`, or `projector on`)
 
-1. Read the state. If `cooling`, wait for `off` and tell the user ("projector is cooling
-   down, about a minute").
-2. Send power on. Poll every 2 s until `on`, timeout 60 s.
-3. Switch the input to the Pi's HDMI port.
-4. Wait until the Pi's HDMI connector reports `connected`
-   (`/sys/class/drm/card*-HDMI-A-*/status`). Then start mpv. Starting mpv before the link is
-   up can lose the mode or the audio device.
+1. Read the state. If `cooling`, wait for `off` (up to `COOL_DOWN_S`, 15 s).
+2. If not on, send `PWR ON` and poll `PWR?` every 2 s until `on`, up to `WARM_UP_S` (100 s;
+   under cinema-mcp's 120 s call timeout). An error reply during warm-up counts as not on
+   yet.
+3. If `SOURCE?` isn't `pi_input`, switch to it.
+
+`projector on` runs this and answers when it's done. `play` doesn't wait: warm-up is longer
+than an agent should wait for an answer. If the projector isn't on, `play` sets mpv to
+paused, opens the film, answers ("the projector is warming up; the film starts by itself
+when it's on, in about a minute"), and runs the sequence in the background, unpausing when
+it's done. If that fails, the film stays paused and `status` says why. If the projector
+can't be reached at all, `play` plays anyway and says to turn it on by hand. `stop`,
+`projector off` and a new `play` cancel a power-on still in progress.
+
+ponytail: SPEC used to wait for the Pi's HDMI connector to report `connected` before
+starting mpv. The Pi's output stayed enabled at 1920×1080 through a projector power cycle
+(2026-12-18), and the film is paused until the projector is on, so that wait isn't built.
 
 ### 7.3 Power-off and auto-off
 
 - `projector off` stops playback, saves the resume point and sends power off. **pi-cinema
   never cuts mains power, and the docs never suggest a smart plug.**
-- Auto-off: 15 minutes (config) after `stop`, or after playback ends, with nothing new
-  playing. Cancelled by any `play`.
+- Auto-off (#9, not built yet): 15 minutes (config) after `stop`, or after playback ends,
+  with nothing new playing. Cancelled by any `play`.
 - Auto-off never fires while something is playing or paused. A paused film is left alone
   for up to 2 hours (config), then stopped (resume point saved) and the projector is turned
   off.
 
-### 7.4 Projector settings this depends on (verified in M0)
+### 7.4 Projector settings this depends on
 
-- Network: projector joined to the home Wi-Fi (infrastructure mode, not its built-in
-  access point), with a fixed address (DHCP reservation)
-- PJLink enabled, with a password set (stored in `/etc/pi-cinema/projector.toml`)
-- Standby mode **Communication On**, so the network stays up in standby. Without it, PJLink
-  can turn the projector off but never on
-- HDMI Link (CEC) on, if the CEC backend is used
+- Network: projector joined to the home Wi-Fi (Network > Wireless LAN > Connection Mode
+  **Advanced**, not its built-in access point), DHCP on. A DHCP reservation in the router
+  is a later improvement (#30).
+- ECO > Standby Mode **Communication On**, so Web Control answers in standby. Without it the
+  projector can be turned off over the network but never on.
+- Network > Network Configuration > Basic > **Web Control Password**: none set yet (#30).
+  When set, it goes in `/etc/pi-cinema/projector.toml`.
 
 ## 8. Integration with hearth (OpenClaw)
 
@@ -439,9 +458,9 @@ speaker        = "28:FA:19:A6:D1:09"  # optional: an already-paired Bluetooth sp
 speaker_volume = 0.55            # set when its sink comes back at 0 (§2.1)
 
 [projector]
-backend        = "pjlink"        # pjlink | cec | null
-host           = "192.168.1.50"
-pi_input       = "HDMI1"         # mapped to the PJLink INPT code in M0
+backend        = "epson"         # epson | null (§7.1)
+host           = "192.168.1.50"  # host name or IP, no scheme or path
+pi_input       = "A0"            # ESC/VP21 source code: 30 = HDMI1, A0 = HDMI2
 auto_off_min   = 15
 paused_max_min = 120
 
@@ -453,6 +472,8 @@ max_streams    = 6
 ```
 
 Secrets live in separate files (`addons.toml`, `projector.toml`), `0640 root:cinema`.
+`projector.toml` (`password = "…"`, the Web Control password) is optional: without it
+cinemad uses no password, which is the projector's default (#30).
 
 ## 11. Milestones
 
@@ -482,8 +503,9 @@ Tests against a fake mpv IPC server. Check on the Pi with a public-domain stream
 **M2 — Catalog.** Manifest loading, Cinemeta search, episodes, streams with filter and
 ranking, subtitles, sanitising, redaction, choice table. Fixture tests only.
 
-**M3 — Projector.** PJLink and CEC backends, power-on sequence, HDMI-connected wait,
-auto-off. Tests against a fake PJLink server. Check on hardware.
+**M3 — Projector.** Epson Web Control backend, power-on sequence, auto-off. Tests against
+a fake projector. Check on hardware. (Planned as PJLink and CEC; the EB-FH52 has neither,
+§7.1.)
 
 **M4 — MCP server.** `cinema-mcp` with the §5 tools, launcher script, install script,
 systemd unit. Check with `openclaw mcp probe` from inside the gateway unit.
@@ -499,9 +521,9 @@ works for family members writing in Hebrew, stats in `status`.
 | # | Question | Settled by |
 |---|---|---|
 | Q1 | Can mpv take the HDMI output (DRM/KMS) while Waydroid's Wayland compositor runs on the same Pi? If not: run mpv under a minimal compositor (cage), or have Waydroid run headless | M0 step 2 |
-| Q2 | Does the EB-FH52 keep Wi-Fi up in standby with Communication On, so PJLink can wake it? Does it have a wired LAN port as a fallback? | M0 step 3 |
+| Q2 | Does the EB-FH52 keep Wi-Fi up in standby with Communication On, so PJLink can wake it? Does it have a wired LAN port as a fallback? | ✅ 2026-12-18: yes, it answers in standby and wakes on `PWR ON`, but through Epson Web Control, since it has no PJLink. No wired LAN (§7.1) |
 | Q3 | Can OpenClaw reset sessions per agent? If not: give `cinema` its own channel account, or accept a global group idle rule, or a timer calling the OpenClaw sessions CLI for that agent | Read the shipped `dist/` of the pinned version, as in hearth ADR 0012 |
-| Q4 | Does HDMI Link (CEC) work on this model, and on which input? | M0 step 5 |
+| Q4 | Does HDMI Link (CEC) work on this model, and on which input? | ✅ 2026-12-18: no. The EB-FH52 has no HDMI Link; nothing acknowledged on `/dev/cec1` (#8) |
 | Q5 | Torrent-only results: add an engine later (Stremio streaming server or similar), or stay direct-HTTP only? | After a month of use. How often is `streams` empty? |
 | Q6 | Should anyone in the family group be able to power off, or only the owner? (`toolsBySender` in hearth can express either) | Family use |
 | Q7 | Audio and Bluetooth go through uid 1000's PipeWire session. Can cinemad run as a separate `cinema` user (§3) and still play through it, and how (a PipeWire socket shared through a group, or running as the session user)? | On the Pi, in #11. Until then: a user unit for uid 1000 with `NoNewPrivileges` (§2.1) |
