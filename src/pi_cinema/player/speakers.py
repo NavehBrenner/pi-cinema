@@ -36,7 +36,8 @@ SPEAKER_PAIR_S = 30.0
 SPEAKER_HANDLE_TTL_S = 30 * 60
 MAX_SPEAKERS = 8
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# Colours, plus the \x01/\x02 readline markers bluetoothctl wraps them in (seen on the Pi).
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|[\x01\x02]")
 _ADDRESS = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 _DEVICE = re.compile(rf"\bDevice ({_ADDRESS})\b")
 _HANDLE = re.compile(r"s[0-9]{1,9}")
@@ -196,7 +197,7 @@ class Speakers:
                 in_use = [d.name for d in devices if d.address == self._speaker.address]
                 message += f"; using {in_use[0]}" if in_use else "; sound on the projector"
                 return Response(True, message, {"speakers": [self._entry(d) for d in devices]})
-            argv = ("bluetoothctl", "--timeout", str(SPEAKER_SCAN_S), "scan", "on")
+            argv = ("bluetoothctl", "--timeout", str(SPEAKER_SCAN_S), "scan", "bredr")
             seen = addresses(await self._run(argv, SPEAKER_SCAN_S + COMMAND_S))
             # BlueZ keeps what discovery found for a while: unpaired devices it lists now
             # were in range just now, even when the scan's own output missed them.

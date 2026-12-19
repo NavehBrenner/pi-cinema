@@ -128,7 +128,8 @@ def test_parse_info_reads_the_pi_s_jbl() -> None:
 
 
 def test_addresses_strips_colours_and_dedupes() -> None:
-    out = f"\x1b[0;92m[NEW]\x1b[0m Device {KITCHEN} K\n[CHG] Device {KITCHEN} RSSI: -40\n"
+    # As the Pi prints it: colours wrapped in readline's \x01/\x02 markers.
+    out = f"[\x01\x1b[0;92m\x02NEW\x01\x1b[0m\x02] Device {KITCHEN} K\n[CHG] Device {KITCHEN} RSSI: -40\n"
     assert addresses(out) == [KITCHEN]
 
 
@@ -148,7 +149,7 @@ def test_scan_lists_only_speakers_with_clean_names_and_no_addresses() -> None:
     assert r.ok
     assert sorted(ids(r)) == ["Kitchen Speaker", "Old speaker"]
     assert JBL not in str(r) and KITCHEN not in str(r)
-    assert ("bluetoothctl", "--timeout", "10", "scan", "on") in fake.calls
+    assert ("bluetoothctl", "--timeout", "10", "scan", "bredr") in fake.calls
 
 
 def test_scan_with_nothing_around_says_how_to_make_one_show_up() -> None:
