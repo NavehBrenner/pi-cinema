@@ -76,6 +76,10 @@ config: one new agent and one MCP server entry (§8). hearth tracks that side as
   device names are cleaned like stream labels (anyone nearby can name a device anything);
   `speaker_pair` and `speaker_forget` are tools of their own so hearth can ask the owner to
   approve each call (§5, Approvals); and someone has to put the speaker in pairing mode.
+  The scan is classic Bluetooth only (`scan bredr`, 10 s): A2DP speakers are classic, and
+  a speaker that isn't in pairing mode is seen only over LE, with no audio class, so it
+  isn't listed (found on the Pi, 2026-12-19). Pairing itself, and whether the desktop's
+  Bluetooth applet shows a dialog over the film while it runs, is still to be checked.
 - **Subtitle delay.** mpv's `sub-delay` sign is confirmed: positive shows subtitles later.
   The right value depends on the release and the subtitle file (+1200 ms on the first film),
   so it stays a tool and not config.
