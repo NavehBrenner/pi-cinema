@@ -264,7 +264,21 @@ plays ended at 1920×1080. The `fullscreen` tool restored a window broken by han
 `status` also gains a `projector` field (its power state, or `unreachable`) when a
 projector is configured. The power logic is SPEC §7.2.
 
-### 4.9 Server instructions
+### 4.9 Speakers (#33)
+
+| Tool | Args | Annotation | Returns |
+|---|---|---|---|
+| `speakers` | `action: "list" \| "scan" = "list"` | reads | `speakers`: up to 8 `{speaker_id, name, paired, connected, in_use}` |
+| `speaker_use` | `speaker_id: ^s\d{1,9}$` | acts | `name` |
+| `speaker_pair` | `speaker_id` | acts | `name` |
+| `speaker_forget` | `speaker_id` | acts, destructive | — |
+
+The descriptions are the docstrings in `mcp/__main__.py`. Pairing and forgetting are tools
+of their own because hearth's approvals are per tool: the owner approves each call of those
+two (SPEC §5). The agent never sees a Bluetooth address, and the `speaker_id` pattern keeps
+one from being passed in. Device names are third-party text; `speakers` says so.
+
+### 4.10 Server instructions
 
 The `MCPServer(instructions=…)` string, which OpenClaw shows the agent:
 
