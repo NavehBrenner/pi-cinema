@@ -151,6 +151,7 @@ class Speakers:
         if self._state_file is None:
             return
         try:
+            self._state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             tmp = self._state_file.with_suffix(".tmp")
             tmp.write_text(address + "\n")
             tmp.replace(self._state_file)

@@ -163,7 +163,7 @@ def test_scan_with_nothing_around_says_how_to_make_one_show_up() -> None:
 
 def test_pair_pairs_trusts_and_switches_the_sound(tmp_path: Path) -> None:
     fake = bluez()
-    state = tmp_path / "speaker"
+    state = tmp_path / "new" / "speaker"  # dir made on first save
     speakers, speaker = make(fake, state=state)
     kitchen = ids(go(speakers.speakers, action="scan"))["Kitchen Speaker"]
     r = go(speakers.speaker_pair, speaker_id=kitchen)
